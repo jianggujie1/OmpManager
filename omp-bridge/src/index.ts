@@ -321,29 +321,67 @@ export async function startBridgeServer() {
               const cwd = typeof msg.payload?.cwd === "string" ? msg.payload.cwd : process.cwd();
               const modelRole = typeof msg.payload?.modelRole === "string" ? msg.payload.modelRole : "default";
               const tools = Array.isArray(msg.payload?.tools) ? (msg.payload.tools as string[]) : undefined;
-              const sessionId = rpcManager.createOrResume({ cwd, modelRole, tools });
-              ws.data.subscribedSessions.add(sessionId);
-              if (typeof msg.payload?.initialPrompt === "string" && msg.payload.initialPrompt.trim()) {
-                rpcManager.sendPrompt(sessionId, msg.payload.initialPrompt, modelRole);
-              }
-              reply("server.ack", { ok: true, data: { sessionId } });
+              const initialPrompt =
+                typeof msg.payload?.initialPrompt === "string" ? msg.payload.initialPrompt : undefined;
+              const created = await rpcManager.create({ cwd, modelRole, tools, initialPrompt });
+              ws.data.subscribedSessions.add(created.sessionId);
+              reply("server.ack", { ok: true, data: { sessionId: created.sessionId } });
               break;
             }
             case "session.resume": {
               if (!msg.sessionId) throw new Error("Missing sessionId.");
-              const cwd = typeof msg.payload?.cwd === "string" ? msg.payload.cwd : process.cwd();
-              if (!rpcManager.isRunning(msg.sessionId)) {
-                rpcManager.createOrResume({ sessionId: msg.sessionId, cwd });
+              let sessionId = msg.sessionId;
+              if (!rpcManager.isRunning(sessionId)) {
+                const located = sessionStore.findSessionFile(sessionId);
+                if (!located) {
+                  throw Object.assign(new Error(`Session ${sessionId} not found on host.`), {
+                    code: "SESSION_NOT_FOUND",
+                  });
+                }
+                const cwd =
+                  typeof msg.payload?.cwd === "string" && msg.payload.cwd
+                    ? msg.payload.cwd
+                    : located.cwd || process.cwd();
+                const resumed = await rpcManager.resume({
+                  sessionId,
+                  sessionFile: located.filePath,
+                  cwd,
+                });
+                sessionId = resumed.sessionId;
               }
-              ws.data.subscribedSessions.add(msg.sessionId);
-              reply("server.ack", { ok: true, data: { sessionId: msg.sessionId } });
+              ws.data.subscribedSessions.add(sessionId);
+              reply("server.ack", { ok: true, data: { sessionId } });
               break;
             }
             case "session.prompt": {
               if (!msg.sessionId) throw new Error("Missing sessionId.");
               const text = typeof msg.payload?.text === "string" ? msg.payload.text : "";
               const modelRole = typeof msg.payload?.modelRole === "string" ? msg.payload.modelRole : undefined;
-              rpcManager.sendPrompt(msg.sessionId, text, modelRole);
+              if (!text.trim()) {
+                reply("server.error", {
+                  code: "INVALID_PAYLOAD",
+                  message: "Prompt text is empty.",
+                  retryable: false,
+                });
+                break;
+              }
+              let sessionId = msg.sessionId;
+              if (!rpcManager.isRunning(sessionId)) {
+                const located = sessionStore.findSessionFile(sessionId);
+                if (!located) {
+                  throw Object.assign(new Error(`Session ${sessionId} not found on host.`), {
+                    code: "SESSION_NOT_FOUND",
+                  });
+                }
+                const resumed = await rpcManager.resume({
+                  sessionId,
+                  sessionFile: located.filePath,
+                  cwd: located.cwd || process.cwd(),
+                });
+                sessionId = resumed.sessionId;
+                ws.data.subscribedSessions.add(sessionId);
+              }
+              await rpcManager.sendPrompt(sessionId, text, modelRole);
               reply("server.ack", { ok: true });
               break;
             }

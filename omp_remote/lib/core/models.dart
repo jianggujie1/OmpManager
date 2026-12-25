@@ -157,10 +157,12 @@ class SessionEntry {
 class PendingApproval {
   final String sessionId;
   final String requestId;
-  final String kind; // 'approval' | 'choice' | 'text'
+  final String kind; // 'approval' | 'choice' | 'confirm' | 'text'
   final String title;
   final String detail;
   final List<String> options;
+  final bool multi;
+  final String placeholder;
 
   const PendingApproval({
     required this.sessionId,
@@ -169,6 +171,8 @@ class PendingApproval {
     required this.title,
     required this.detail,
     required this.options,
+    this.multi = false,
+    this.placeholder = '',
   });
 }
 

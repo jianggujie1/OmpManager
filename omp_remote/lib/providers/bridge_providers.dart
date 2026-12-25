@@ -77,12 +77,14 @@ class WsState {
   final Map<String, PendingApproval> pendingApprovals;
   final Map<String, String> streamingBuffers; // sessionId -> latest delta text
   final int resyncCounter;
+  final String? error;
 
   const WsState({
     this.connected = false,
     this.pendingApprovals = const {},
     this.streamingBuffers = const {},
     this.resyncCounter = 0,
+    this.error,
   });
 
   WsState copyWith({
@@ -90,12 +92,15 @@ class WsState {
     Map<String, PendingApproval>? pendingApprovals,
     Map<String, String>? streamingBuffers,
     int? resyncCounter,
+    String? error,
+    bool clearError = false,
   }) =>
       WsState(
         connected: connected ?? this.connected,
         pendingApprovals: pendingApprovals ?? this.pendingApprovals,
         streamingBuffers: streamingBuffers ?? this.streamingBuffers,
         resyncCounter: resyncCounter ?? this.resyncCounter,
+        error: clearError ? null : (error ?? this.error),
       );
 }
 
@@ -133,6 +138,10 @@ class WsController extends StateNotifier<WsState> {
     final payload = (event['payload'] as Map<String, dynamic>?) ?? {};
 
     switch (type) {
+      case 'server.error':
+        final message = payload['message'] as String? ?? '服务端错误';
+        state = state.copyWith(error: message);
+        break;
       case 'server.resync_required':
       case 'session.updated':
         state = state.copyWith(resyncCounter: state.resyncCounter + 1);
@@ -140,6 +149,7 @@ class WsController extends StateNotifier<WsState> {
         break;
       case 'session.delta':
         if (sessionId == null) return;
+        if (payload['channel'] == 'thinking') return;
         final text = payload['text'] as String? ?? '';
         if (text.isEmpty) return;
         final buffers = Map<String, String>.from(state.streamingBuffers);
@@ -156,6 +166,8 @@ class WsController extends StateNotifier<WsState> {
           title: payload['title'] as String? ?? '需要确认',
           detail: payload['detail'] as String? ?? '',
           options: ((payload['options'] as List<dynamic>?) ?? []).map((e) => e.toString()).toList(),
+          multi: payload['multi'] == true,
+          placeholder: payload['placeholder'] as String? ?? '',
         );
         state = state.copyWith(pendingApprovals: approvals);
         _ref.invalidate(sessionsProvider);
@@ -163,12 +175,18 @@ class WsController extends StateNotifier<WsState> {
       case 'session.turn_completed':
         if (sessionId != null) {
           final buffers = Map<String, String>.from(state.streamingBuffers)..remove(sessionId);
-          state = state.copyWith(streamingBuffers: buffers);
+          state = state.copyWith(streamingBuffers: buffers, resyncCounter: state.resyncCounter + 1);
+        }
+        final error = payload['error'];
+        if (error is String && error.isNotEmpty) {
+          state = state.copyWith(error: error);
         }
         _ref.invalidate(sessionsProvider);
         break;
     }
   }
+
+  void clearError() => state = state.copyWith(clearError: true);
 
   void ensureConnected() => _client?.ensureConnected();
 

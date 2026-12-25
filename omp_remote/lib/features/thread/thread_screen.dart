@@ -29,6 +29,21 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     super.initState();
     _modelRole = widget.session.modelRole;
     ref.read(wsControllerProvider.notifier).subscribeSession(widget.session.sessionId);
+    ref.listenManual<int>(
+      wsControllerProvider.select((s) => s.resyncCounter),
+      (previous, next) {
+        if (previous != next && mounted) _loadEntries(silent: true);
+      },
+    );
+    ref.listenManual<String?>(
+      wsControllerProvider.select((s) => s.error),
+      (previous, next) {
+        if (next == null || next.isEmpty) return;
+        ref.read(wsControllerProvider.notifier).clearError();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(next)));
+      },
+    );
     _loadEntries();
   }
 
@@ -40,22 +55,26 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     super.dispose();
   }
 
-  Future<void> _loadEntries() async {
+  Future<void> _loadEntries({bool silent = false}) async {
     final api = ref.read(bridgeApiProvider);
     if (api == null) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final entries = await api.getEntries(widget.session.sessionId, limit: 200);
       if (!mounted) return;
       setState(() {
         _entries = entries;
         _loading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
+      if (silent) return;
       setState(() {
         _error = '$e';
         _loading = false;
@@ -138,7 +157,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           IconButton(
             tooltip: '刷新记录',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loadEntries,
+            onPressed: () => _loadEntries(),
           ),
         ],
       ),

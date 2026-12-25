@@ -26,6 +26,63 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
     super.dispose();
   }
 
+  bool get _showTextField {
+    final kind = widget.approval.kind;
+    return kind == 'text' || kind == 'choice';
+  }
+
+  bool get _isConfirm {
+    return widget.approval.kind == 'confirm';
+  }
+
+  bool get _isChoice {
+    return widget.approval.kind == 'choice';
+  }
+
+  String get _submitLabel {
+    switch (widget.approval.kind) {
+      case 'choice':
+        return '确认';
+      case 'confirm':
+        return '允许';
+      case 'text':
+        return '提交';
+      default:
+        return '批准并继续';
+    }
+  }
+
+  String get _cancelLabel {
+    return widget.approval.kind == 'approval' || widget.approval.kind == 'confirm' ? '拒绝' : '取消';
+  }
+
+  void _toggleOption(String option) {
+    setState(() {
+      if (widget.approval.multi) {
+        if (_selected.contains(option)) {
+          _selected.remove(option);
+        } else {
+          _selected.add(option);
+        }
+      } else {
+        _selected
+          ..clear()
+          ..add(option);
+      }
+    });
+  }
+
+  bool get _canSubmit {
+    final approval = widget.approval;
+    if (approval.kind == 'choice' && approval.options.isNotEmpty) {
+      return _selected.isNotEmpty || _textController.text.trim().isNotEmpty;
+    }
+    if (approval.kind == 'text') {
+      return _textController.text.trim().isNotEmpty;
+    }
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final approval = widget.approval;
@@ -71,25 +128,33 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
                 runSpacing: 8,
                 children: approval.options.map((opt) {
                   final selected = _selected.contains(opt);
-                  return FilterChip(
+                  if (approval.multi) {
+                    return FilterChip(
+                      label: Text(opt),
+                      selected: selected,
+                      onSelected: (_) => _toggleOption(opt),
+                    );
+                  }
+                  return ChoiceChip(
                     label: Text(opt),
                     selected: selected,
-                    onSelected: (v) => setState(() {
-                      if (v) {
-                        _selected.add(opt);
-                      } else {
-                        _selected.remove(opt);
-                      }
-                    }),
+                    onSelected: (_) => _toggleOption(opt),
                   );
                 }).toList(),
               ),
               const SizedBox(height: 12),
             ],
-            if (approval.kind == 'text') ...[
+            if (_showTextField) ...[
               TextField(
                 controller: _textController,
-                decoration: const InputDecoration(hintText: '输入补充说明或回答...'),
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: approval.placeholder.isNotEmpty
+                      ? approval.placeholder
+                      : _isChoice
+                          ? '也可以输入自定义回答...'
+                          : '输入补充说明或回答...',
+                ),
               ),
               const SizedBox(height: 12),
             ],
@@ -102,27 +167,42 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
                       widget.onSubmit(decision: 'deny');
                       Navigator.pop(context);
                     },
-                    child: const Text('拒绝'),
+                    child: Text(_cancelLabel),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   flex: 2,
                   child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: AppTheme.running, foregroundColor: Colors.black),
-                    onPressed: () {
-                      widget.onSubmit(
-                        decision: 'allow',
-                        selectedOptions: _selected.isNotEmpty ? _selected.toList() : null,
-                        text: _textController.text.trim().isNotEmpty ? _textController.text.trim() : null,
-                      );
-                      Navigator.pop(context);
-                    },
-                    child: const Text('批准并继续'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.running,
+                      foregroundColor: Colors.black,
+                      disabledBackgroundColor: AppTheme.border,
+                      disabledForegroundColor: Colors.white54,
+                    ),
+                    onPressed: _canSubmit
+                        ? () {
+                            final text = _textController.text.trim();
+                            widget.onSubmit(
+                              decision: 'allow',
+                              selectedOptions: _selected.isNotEmpty ? _selected.toList() : null,
+                              text: text.isNotEmpty ? text : null,
+                            );
+                            Navigator.pop(context);
+                          }
+                        : null,
+                    child: Text(_submitLabel),
                   ),
                 ),
               ],
             ),
+            if (_isConfirm) ...[
+              const SizedBox(height: 8),
+              const Text(
+                '选择“允许”确认，选择“拒绝”取消。',
+                style: TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+            ],
           ],
         ),
       ),

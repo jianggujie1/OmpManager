@@ -178,6 +178,30 @@ export class SessionStore {
     return items.slice(0, limit);
   }
 
+  findSessionFile(sessionId: string): { filePath: string; cwd: string } | null {
+    const files = collectJsonlFiles(this.sessionsDir);
+    const matching = files.filter((file) => path.basename(file).includes(sessionId));
+    const ordered = matching.length > 0 ? matching : files;
+    for (const filePath of ordered) {
+      try {
+        const { body } = stripOptionalTitleSlot(readFileSync(filePath));
+        const newline = body.indexOf("\n");
+        const firstLine = (newline === -1 ? body : body.slice(0, newline)).trim();
+        if (!firstLine) continue;
+        const header = JSON.parse(firstLine) as Record<string, unknown>;
+        if (header.type === "session" && header.id === sessionId) {
+          return {
+            filePath,
+            cwd: typeof header.cwd === "string" ? header.cwd : "",
+          };
+        }
+      } catch {
+        // Skip unreadable/corrupt files.
+      }
+    }
+    return null;
+  }
+
   getEntries(
     sessionId: string,
     afterIndex?: number,

@@ -1,3 +1,4 @@
+import type { Subprocess } from "bun";
 import { getRecommendedPathEnv } from "./paths.ts";
 
 export interface SpawnOmpOptions {
@@ -6,7 +7,9 @@ export interface SpawnOmpOptions {
   args: string[];
 }
 
-export function spawnOmpRpc(opts: SpawnOmpOptions) {
+export type OmpRpcProcess = Subprocess<"pipe", "pipe", "pipe">;
+
+export function spawnOmpRpc(opts: SpawnOmpOptions): OmpRpcProcess {
   const isPosix = process.platform !== "win32";
   return Bun.spawn([opts.binary, ...opts.args], {
     cwd: opts.cwd,

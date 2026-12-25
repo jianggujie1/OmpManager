@@ -20,6 +20,20 @@ class DashboardScreen extends ConsumerStatefulWidget {
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   _DashboardFilter _filter = _DashboardFilter.all;
 
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual<String?>(
+      wsControllerProvider.select((s) => s.error),
+      (previous, next) {
+        if (next == null || next.isEmpty) return;
+        ref.read(wsControllerProvider.notifier).clearError();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(next)));
+      },
+    );
+  }
+
   IconData _osIcon(String os) {
     switch (os) {
       case 'win32':
