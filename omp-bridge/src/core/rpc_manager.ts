@@ -6,6 +6,9 @@ import type { SessionStatus } from "../types.ts";
 const READY_TIMEOUT_MS = 20_000;
 const COMMAND_TIMEOUT_MS = 15_000;
 const PROMPT_TIMEOUT_MS = 45_000;
+/** Release the session lease shortly after a turn settles so other omp processes
+ * can write the same session file without being moved to a new sibling branch. */
+const IDLE_CLOSE_MS = 2_000;
 
 interface PendingCommand {
   resolve: (frame: Record<string, unknown>) => void;
@@ -27,7 +30,10 @@ interface PendingUiRequest {
 }
 
 export interface ManagedSession {
+  /** Logical session id used for bridge/WS events (may be an older branch id requested by clients). */
   sessionId: string;
+  /** Real session id reported by the running omp process (changes if omp moves off a contested file). */
+  ompSessionId: string;
   cwd: string;
   modelRole: string;
   status: SessionStatus;
@@ -40,6 +46,7 @@ export interface ManagedSession {
   resolveReady: () => void;
   rejectReady: (err: Error) => void;
   ready: Promise<void>;
+  idleTimer?: ReturnType<typeof setTimeout>;
 }
 
 export type RpcEventSink = (sessionId: string, eventType: string, payload: Record<string, unknown>) => void;
@@ -102,6 +109,7 @@ export class RpcManager {
         typeof state.sessionId === "string" && state.sessionId
           ? state.sessionId
           : `sess_${randomBytes(6).toString("hex")}`;
+      managed.ompSessionId = sessionId;
       this.bind(managed, sessionId);
       this.onEvent(sessionId, "session.updated", {});
       if (opts.initialPrompt && opts.initialPrompt.trim()) {
@@ -117,15 +125,25 @@ export class RpcManager {
     }
   }
 
-  /** Resumes a saved omp conversation by session file so phone prompts continue the real thread. */
+  /**
+   * Resumes a saved omp conversation by session file so phone prompts continue the real thread.
+   * The process is bound to the caller's logical session id even when omp reports (or later
+   * moves to) a different sibling id, so WS events stay attached to the client's subscription.
+   */
   async resume(opts: {
     sessionId: string;
     sessionFile: string;
     cwd?: string;
     modelRole?: string;
-  }): Promise<{ sessionId: string; sessionFile: string | null }> {
+  }): Promise<{ sessionId: string; resolvedSessionId: string; sessionFile: string | null }> {
     const existing = this.sessions.get(opts.sessionId);
-    if (existing) return { sessionId: existing.sessionId, sessionFile: null };
+    if (existing) {
+      return {
+        sessionId: existing.sessionId,
+        resolvedSessionId: existing.ompSessionId || existing.sessionId,
+        sessionFile: null,
+      };
+    }
 
     const managed = this.launch({
       sessionFile: opts.sessionFile,
@@ -137,10 +155,12 @@ export class RpcManager {
       const state = await this.fetchState(managed);
       const actualId =
         typeof state.sessionId === "string" && state.sessionId ? state.sessionId : opts.sessionId;
-      this.bind(managed, actualId);
-      this.onEvent(actualId, "session.updated", {});
+      managed.ompSessionId = actualId;
+      this.bind(managed, opts.sessionId);
+      this.onEvent(opts.sessionId, "session.updated", {});
       return {
-        sessionId: actualId,
+        sessionId: opts.sessionId,
+        resolvedSessionId: actualId,
         sessionFile: typeof state.sessionFile === "string" ? state.sessionFile : opts.sessionFile,
       };
     } catch (err) {
@@ -151,6 +171,10 @@ export class RpcManager {
 
   async sendPrompt(sessionId: string, text: string, modelRole?: string): Promise<void> {
     const managed = this.requireSession(sessionId);
+    if (managed.idleTimer) {
+      clearTimeout(managed.idleTimer);
+      managed.idleTimer = undefined;
+    }
     if (modelRole) managed.modelRole = modelRole;
     managed.status = "running";
     this.onEvent(sessionId, "session.updated", {});
@@ -256,6 +280,10 @@ export class RpcManager {
   async close(sessionId: string, force = false): Promise<void> {
     const managed = this.sessions.get(sessionId);
     if (!managed) return;
+    if (managed.idleTimer) {
+      clearTimeout(managed.idleTimer);
+      managed.idleTimer = undefined;
+    }
     this.sessions.delete(sessionId);
     this.rejectAllPending(managed, rpcError("SESSION_CLOSED", "Session closed."));
     await killProcessTree(managed.process.pid, force);
@@ -290,6 +318,7 @@ export class RpcManager {
 
     const managed: ManagedSession = {
       sessionId: `starting_${randomBytes(6).toString("hex")}`,
+      ompSessionId: "",
       cwd: opts.cwd,
       modelRole: opts.modelRole || "default",
       status: "idle",
@@ -352,6 +381,17 @@ export class RpcManager {
       pending.reject(err);
       managed.pendingCommands.delete(id);
     }
+  }
+
+  private scheduleIdleClose(managed: ManagedSession): void {
+    if (managed.idleTimer) clearTimeout(managed.idleTimer);
+    managed.idleTimer = setTimeout(() => {
+      managed.idleTimer = undefined;
+      if (this.sessions.get(managed.sessionId) !== managed) return;
+      if (managed.status !== "idle") return;
+      if (managed.pendingUi.size > 0 || managed.pendingCommands.size > 0) return;
+      void this.close(managed.sessionId);
+    }, IDLE_CLOSE_MS);
   }
 
   private async awaitReady(managed: ManagedSession): Promise<void> {
@@ -573,6 +613,7 @@ export class RpcManager {
           error: null,
         });
         this.emit(managed, "session.updated", {});
+        this.scheduleIdleClose(managed);
         return;
       }
       case "prompt_result": {
@@ -586,6 +627,7 @@ export class RpcManager {
             error: message,
           });
           this.emit(managed, "session.updated", {});
+          this.scheduleIdleClose(managed);
         }
         return;
       }

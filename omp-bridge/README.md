@@ -75,5 +75,6 @@ src/
 ## 注意事项
 
 - **RPC 字段映射**：`src/core/rpc_manager.ts` 内置了对常见 NDJSON 事件的宽松映射与原始透传（`raw`），接入具体版本 `omp` 时请对照 `can1357/oh-my-pi` 的 `docs/rpc.md` 校准指令与事件字段名。
+- **续接分支（continuation）**：桌面端与 bridge 同时操作同一会话时，omp 的 session lease 会把后写入者挪到同目录的新姐妹文件（header 带 `continuationOf`）。`session_store.ts` 会把这些文件折叠为一条会话并按最新轮次选代表分支；`getEntries` / `resume` / `prompt` 自动跟随最新分支，WS 事件仍按客户端请求的 session id 推送。回合结束约 2 秒后 bridge 会关闭该 `omp --mode rpc` 子进程释放 lease，避免后续 resume 再次被迫分叉。
 - **统计库表结构**：`src/core/stats_reader.ts` 会自动探测表结构并以 `{ readonly: true }` 打开；如你的 `omp` 版本调整了 `stats.db` 列名，在 `querySummary()` 中微调 SQL 即可。
 - **安全边界**：切勿将 `OMP_BRIDGE_HOST` 改成 `0.0.0.0` 直接暴露到公网；始终保持监听 `127.0.0.1` 并通过 Tailscale Serve 接入。

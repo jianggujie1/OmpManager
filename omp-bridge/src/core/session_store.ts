@@ -1,16 +1,28 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { getSessionsDir } from "../platform/paths.ts";
 import type { EntryKind, SessionEntryDTO, SessionEntryImage, SessionSummary } from "../types.ts";
 
 const TITLE_SLOT_BYTES = 256;
+const HEADER_READ_BYTES = 8192;
+
+interface SessionFileHeader {
+  filePath: string;
+  sessionId: string;
+  continuationOf: string | null;
+  cwd: string;
+  mtimeMs: number;
+}
 
 interface ParsedSessionFile {
   sessionId: string;
+  continuationOf: string | null;
+  filePath: string;
   title: string;
   cwd: string;
   createdAt: string;
   updatedAt: string;
+  latestTurnAt: string | null;
   leafId: string | null;
   entries: SessionEntryDTO[];
 }
@@ -136,8 +148,111 @@ function collectJsonlFiles(dir: string): string[] {
   return results;
 }
 
+function readFileHeader(filePath: string): Record<string, unknown> | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(filePath, "r");
+    const buffer = Buffer.alloc(HEADER_READ_BYTES);
+    const bytesRead = readSync(fd, buffer, 0, HEADER_READ_BYTES, 0);
+    if (bytesRead <= 0) return null;
+    const { body } = stripOptionalTitleSlot(buffer.subarray(0, bytesRead));
+    const newline = body.indexOf("\n");
+    const firstLine = (newline === -1 ? body : body.slice(0, newline)).trim();
+    if (!firstLine) return null;
+    const header = JSON.parse(firstLine) as Record<string, unknown>;
+    if (header.type !== "session" || typeof header.id !== "string") return null;
+    return header;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+}
+
+function turnTimestamp(entries: SessionEntryDTO[]): string | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const ts = entries[i]?.timestamp;
+    if (typeof ts === "string" && ts.length > 0) return ts;
+  }
+  return null;
+}
+
+function pickBestBranch(branches: ParsedSessionFile[]): ParsedSessionFile {
+  const timeOf = (value: string | null) => {
+    if (!value) return 0;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+  return [...branches].sort((a, b) => {
+    const turnDiff = timeOf(b.latestTurnAt) - timeOf(a.latestTurnAt);
+    if (turnDiff !== 0) return turnDiff;
+    const updatedDiff = timeOf(b.updatedAt) - timeOf(a.updatedAt);
+    if (updatedDiff !== 0) return updatedDiff;
+    return b.entries.length - a.entries.length;
+  })[0]!;
+}
+
 export class SessionStore {
   private sessionsDir = getSessionsDir();
+
+  /** Header-only scan of every session file, keyed by session id (newest mtime wins on duplicates). */
+  private collectHeaderIndex(): Map<string, SessionFileHeader> {
+    const index = new Map<string, SessionFileHeader>();
+    for (const filePath of collectJsonlFiles(this.sessionsDir)) {
+      const header = readFileHeader(filePath);
+      if (!header || typeof header.id !== "string") continue;
+      let mtimeMs = 0;
+      try {
+        mtimeMs = statSync(filePath).mtimeMs;
+      } catch {
+        continue;
+      }
+      const existing = index.get(header.id);
+      if (existing && existing.mtimeMs >= mtimeMs) continue;
+      index.set(header.id, {
+        filePath,
+        sessionId: header.id,
+        continuationOf:
+          typeof header.continuationOf === "string" && header.continuationOf ? header.continuationOf : null,
+        cwd: typeof header.cwd === "string" ? header.cwd : "",
+        mtimeMs,
+      });
+    }
+    return index;
+  }
+
+  /** Follows `continuationOf` links to the original (root) session id. */
+  private rootOf(sessionId: string, headers: Map<string, SessionFileHeader>): string {
+    let current = sessionId;
+    const seen = new Set<string>();
+    while (!seen.has(current)) {
+      seen.add(current);
+      const next = headers.get(current)?.continuationOf;
+      if (!next || !headers.has(next)) break;
+      current = next;
+    }
+    return current;
+  }
+
+  private resolveBranch(sessionId: string): ParsedSessionFile | null {
+    const headers = this.collectHeaderIndex();
+    if (!headers.has(sessionId)) return null;
+    const root = this.rootOf(sessionId, headers);
+    const parsed: ParsedSessionFile[] = [];
+    for (const header of headers.values()) {
+      if (this.rootOf(header.sessionId, headers) !== root) continue;
+      const candidate = this.parseFile(header.filePath);
+      if (candidate) parsed.push(candidate);
+    }
+    if (parsed.length === 0) return null;
+    return pickBestBranch(parsed);
+  }
 
   private parseFile(filePath: string): ParsedSessionFile | null {
     try {
@@ -209,6 +324,9 @@ export class SessionStore {
 
       return {
         sessionId: header.id,
+        continuationOf:
+          typeof header.continuationOf === "string" && header.continuationOf ? header.continuationOf : null,
+        filePath,
         title:
           slotTitle ||
           latestTitleChange ||
@@ -218,6 +336,7 @@ export class SessionStore {
         cwd: typeof header.cwd === "string" ? header.cwd : "",
         createdAt,
         updatedAt,
+        latestTurnAt: turnTimestamp(rawEntries) ?? turnTimestamp(entries),
         leafId,
         entries,
       };
@@ -230,27 +349,52 @@ export class SessionStore {
     activeState: Map<string, { status: SessionSummary["status"]; pendingApprovalCount: number; modelRole: string }>,
     opts: { cwd?: string; runningOnly?: boolean; limit?: number } = {},
   ): SessionSummary[] {
-    const files = collectJsonlFiles(this.sessionsDir);
-    const items: SessionSummary[] = [];
+    const headers = this.collectHeaderIndex();
+    const groups = new Map<string, SessionFileHeader[]>();
+    for (const header of headers.values()) {
+      if (opts.cwd && header.cwd !== opts.cwd) continue;
+      const root = this.rootOf(header.sessionId, headers);
+      const list = groups.get(root) ?? [];
+      list.push(header);
+      groups.set(root, list);
+    }
 
-    for (const file of files) {
-      const parsed = this.parseFile(file);
-      if (!parsed) continue;
-      if (opts.cwd && parsed.cwd !== opts.cwd) continue;
-      const runtime = activeState.get(parsed.sessionId);
+    const items: SessionSummary[] = [];
+    for (const members of groups.values()) {
+      const parsed: ParsedSessionFile[] = [];
+      for (const member of members) {
+        const branch = this.parseFile(member.filePath);
+        if (branch) parsed.push(branch);
+      }
+      if (parsed.length === 0) continue;
+      // A lease move-off copies the whole conversation into a sibling file; collapse the
+      // continuation family into one logical session, represented by the branch with the
+      // newest real turn (file mtime is unreliable: activation records bump it).
+      const best = pickBestBranch(parsed);
+
+      let runtime:
+        | { status: SessionSummary["status"]; pendingApprovalCount: number; modelRole: string }
+        | undefined;
+      for (const branch of parsed) {
+        const candidate = activeState.get(branch.sessionId);
+        if (!candidate) continue;
+        if (!runtime || candidate.status !== "idle" || candidate.pendingApprovalCount > 0) {
+          runtime = candidate;
+        }
+      }
       const status = runtime?.status ?? "idle";
       if (opts.runningOnly && status !== "running" && status !== "waiting_input") continue;
       items.push({
-        sessionId: parsed.sessionId,
-        title: parsed.title,
-        cwd: parsed.cwd,
+        sessionId: best.sessionId,
+        title: best.title,
+        cwd: best.cwd,
         status,
         pendingApprovalCount: runtime?.pendingApprovalCount ?? 0,
         modelRole: runtime?.modelRole ?? "default",
-        leafId: parsed.leafId,
-        entryCount: parsed.entries.length,
-        createdAt: parsed.createdAt,
-        updatedAt: parsed.updatedAt,
+        leafId: best.leafId,
+        entryCount: best.entries.length,
+        createdAt: best.createdAt,
+        updatedAt: best.updatedAt,
       });
     }
 
@@ -260,47 +404,32 @@ export class SessionStore {
   }
 
   findSessionFile(sessionId: string): { filePath: string; cwd: string } | null {
-    const files = collectJsonlFiles(this.sessionsDir);
-    const matching = files.filter((file) => path.basename(file).includes(sessionId));
-    const ordered = matching.length > 0 ? matching : files;
-    for (const filePath of ordered) {
-      try {
-        const { body } = stripOptionalTitleSlot(readFileSync(filePath));
-        const newline = body.indexOf("\n");
-        const firstLine = (newline === -1 ? body : body.slice(0, newline)).trim();
-        if (!firstLine) continue;
-        const header = JSON.parse(firstLine) as Record<string, unknown>;
-        if (header.type === "session" && header.id === sessionId) {
-          return {
-            filePath,
-            cwd: typeof header.cwd === "string" ? header.cwd : "",
-          };
-        }
-      } catch {
-        // Skip unreadable/corrupt files.
-      }
-    }
-    return null;
+    const branch = this.resolveBranch(sessionId);
+    if (!branch) return null;
+    return { filePath: branch.filePath, cwd: branch.cwd };
   }
 
   getEntries(
     sessionId: string,
     afterIndex?: number,
     limit = 100,
-  ): { title: string; leafId: string | null; totalEntries: number; entries: SessionEntryDTO[] } | null {
-    const files = collectJsonlFiles(this.sessionsDir);
-    for (const file of files) {
-      const parsed = this.parseFile(file);
-      if (!parsed || parsed.sessionId !== sessionId) continue;
-      const start = afterIndex !== undefined ? Math.max(afterIndex + 1, 0) : 0;
-      const clampedLimit = Math.min(Math.max(limit, 1), 500);
-      return {
-        title: parsed.title,
-        leafId: parsed.leafId,
-        totalEntries: parsed.entries.length,
-        entries: parsed.entries.slice(start, start + clampedLimit),
-      };
-    }
-    return null;
+  ): {
+    title: string;
+    leafId: string | null;
+    totalEntries: number;
+    entries: SessionEntryDTO[];
+    resolvedSessionId: string;
+  } | null {
+    const branch = this.resolveBranch(sessionId);
+    if (!branch) return null;
+    const start = afterIndex !== undefined ? Math.max(afterIndex + 1, 0) : 0;
+    const clampedLimit = Math.min(Math.max(limit, 1), 500);
+    return {
+      title: branch.title,
+      leafId: branch.leafId,
+      totalEntries: branch.entries.length,
+      entries: branch.entries.slice(start, start + clampedLimit),
+      resolvedSessionId: branch.sessionId,
+    };
   }
 }
