@@ -22,6 +22,10 @@ export function getBlobsDir(): string {
   return path.join(getOmpDir(), "agent", "blobs");
 }
 
+export function getConfigPath(): string {
+  return path.join(getOmpDir(), "agent", "config.yml");
+}
+
 export function getBridgeDataDir(): string {
   if (process.env.OMP_BRIDGE_DATA_DIR) {
     return process.env.OMP_BRIDGE_DATA_DIR;

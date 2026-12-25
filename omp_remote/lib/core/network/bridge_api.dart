@@ -74,6 +74,12 @@ class BridgeApi {
     return entries.map((e) => SessionEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  Future<Map<String, String>> getModelRoles() async {
+    final res = await _dio.get<Map<String, dynamic>>('/api/config/models');
+    final roles = (res.data?['roles'] as Map<String, dynamic>?) ?? {};
+    return roles.map((key, value) => MapEntry(key, value?.toString() ?? ''));
+  }
+
   Future<StatsSummary> getStatsSummary({String range = '7d'}) async {
     final res = await _dio.get<Map<String, dynamic>>(
       '/api/stats/summary',

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ServerWebSocket } from "bun";
 import { AuthStore } from "./core/auth.ts";
 import { EventBuffer } from "./core/event_buffer.ts";
+import { getConfiguredModelRolesMap } from "./core/model_roles.ts";
 import { RpcManager } from "./core/rpc_manager.ts";
 import { SessionStore } from "./core/session_store.ts";
 import { StatsReader } from "./core/stats_reader.ts";
@@ -267,12 +268,7 @@ export async function startBridgeServer() {
 
       if (pathname === "/api/config/models" && req.method === "GET") {
         return jsonResponse({
-          roles: {
-            default: "default",
-            smol: "smol",
-            slow: "slow",
-            plan: "plan",
-          },
+          roles: getConfiguredModelRolesMap(),
           availableModels: [],
         });
       }
@@ -428,6 +424,7 @@ export async function startBridgeServer() {
                   sessionId,
                   sessionFile: located.filePath,
                   cwd,
+                  modelRole: located.modelRole,
                 });
                 sessionId = resumed.sessionId;
               }
@@ -435,10 +432,41 @@ export async function startBridgeServer() {
               reply("server.ack", { ok: true, data: { sessionId } });
               break;
             }
+            case "session.set_model_role": {
+              if (!msg.sessionId) throw new Error("Missing sessionId.");
+              const role = typeof msg.payload?.role === "string" ? msg.payload.role : "";
+              if (!role.trim()) {
+                reply("server.error", {
+                  code: "INVALID_PAYLOAD",
+                  message: "Model role is empty.",
+                  retryable: false,
+                });
+                break;
+              }
+              let sessionId = msg.sessionId;
+              if (!rpcManager.isRunning(sessionId)) {
+                const located = sessionStore.findSessionFile(sessionId);
+                if (!located) {
+                  throw Object.assign(new Error(`Session ${sessionId} not found on host.`), {
+                    code: "SESSION_NOT_FOUND",
+                  });
+                }
+                const resumed = await rpcManager.resume({
+                  sessionId,
+                  sessionFile: located.filePath,
+                  cwd: located.cwd || process.cwd(),
+                  modelRole: located.modelRole,
+                });
+                sessionId = resumed.sessionId;
+                ws.data.subscribedSessions.add(sessionId);
+              }
+              const result = await rpcManager.setModelRole(sessionId, role);
+              reply("server.ack", { ok: true, data: result });
+              break;
+            }
             case "session.prompt": {
               if (!msg.sessionId) throw new Error("Missing sessionId.");
               const text = typeof msg.payload?.text === "string" ? msg.payload.text : "";
-              const modelRole = typeof msg.payload?.modelRole === "string" ? msg.payload.modelRole : undefined;
               if (!text.trim()) {
                 reply("server.error", {
                   code: "INVALID_PAYLOAD",
@@ -459,11 +487,12 @@ export async function startBridgeServer() {
                   sessionId,
                   sessionFile: located.filePath,
                   cwd: located.cwd || process.cwd(),
+                  modelRole: located.modelRole,
                 });
                 sessionId = resumed.sessionId;
                 ws.data.subscribedSessions.add(sessionId);
               }
-              await rpcManager.sendPrompt(sessionId, text, modelRole);
+              await rpcManager.sendPrompt(sessionId, text);
               reply("server.ack", { ok: true });
               break;
             }

@@ -67,6 +67,7 @@ export interface WsInboundMessage {
     | "session.unsubscribe"
     | "session.create"
     | "session.resume"
+    | "session.set_model_role"
     | "session.prompt"
     | "session.abort"
     | "session.respond"

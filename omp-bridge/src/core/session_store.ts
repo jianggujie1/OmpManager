@@ -24,8 +24,16 @@ interface ParsedSessionFile {
   updatedAt: string;
   latestTurnAt: string | null;
   leafId: string | null;
+  modelRole: string;
   entries: SessionEntryDTO[];
 }
+
+/** Roles omp writes for automatic model switches that do not correspond to a user role. */
+const NON_USER_MODEL_ROLES: Record<string, true> = {
+  fallback: true,
+  prewalk: true,
+  temporary: true,
+};
 
 function stripOptionalTitleSlot(rawBuffer: Buffer): { title: string | null; body: string } {
   if (rawBuffer.length >= TITLE_SLOT_BYTES) {
@@ -308,6 +316,7 @@ export class SessionStore {
       }
       flush();
       let latestTitleChange = "";
+      let modelRole = typeof header.role === "string" && header.role ? header.role : "default";
       for (const record of records.slice(1)) {
         if (
           record.type === "title_change" &&
@@ -315,6 +324,10 @@ export class SessionStore {
           record.title.trim().length > 0
         ) {
           latestTitleChange = record.title;
+        }
+        if (record.type === "model_change") {
+          const role = typeof record.role === "string" ? record.role : "";
+          modelRole = role && !NON_USER_MODEL_ROLES[role] ? role : "default";
         }
       }
       const stat = statSync(filePath);
@@ -338,6 +351,7 @@ export class SessionStore {
         updatedAt,
         latestTurnAt: turnTimestamp(rawEntries) ?? turnTimestamp(entries),
         leafId,
+        modelRole,
         entries,
       };
     } catch {
@@ -390,7 +404,7 @@ export class SessionStore {
         cwd: best.cwd,
         status,
         pendingApprovalCount: runtime?.pendingApprovalCount ?? 0,
-        modelRole: runtime?.modelRole ?? "default",
+        modelRole: runtime?.modelRole ?? best.modelRole,
         leafId: best.leafId,
         entryCount: best.entries.length,
         createdAt: best.createdAt,
@@ -403,10 +417,10 @@ export class SessionStore {
     return items.slice(0, limit);
   }
 
-  findSessionFile(sessionId: string): { filePath: string; cwd: string } | null {
+  findSessionFile(sessionId: string): { filePath: string; cwd: string; modelRole: string } | null {
     const branch = this.resolveBranch(sessionId);
     if (!branch) return null;
-    return { filePath: branch.filePath, cwd: branch.cwd };
+    return { filePath: branch.filePath, cwd: branch.cwd, modelRole: branch.modelRole };
   }
 
   getEntries(

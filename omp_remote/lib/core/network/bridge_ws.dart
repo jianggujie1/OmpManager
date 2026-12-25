@@ -17,6 +17,7 @@ class BridgeWsClient {
   Timer? _reconnectTimer;
   bool _disposed = false;
   int _retryCount = 0;
+  final Map<String, Completer<Map<String, dynamic>>> _pending = {};
 
   String? epoch;
   int lastSeq = 0;
@@ -55,6 +56,12 @@ class BridgeWsClient {
             if (msgEpoch != null) epoch = msgEpoch;
             final seq = (msg['seq'] as num?)?.toInt();
             if (seq != null && seq > lastSeq) lastSeq = seq;
+            final replyTo = msg['replyTo'] as String?;
+            if (replyTo != null && _pending.containsKey(replyTo)) {
+              final completer = _pending.remove(replyTo)!;
+              completer.complete(msg);
+              return;
+            }
             onEvent(msg);
           } catch (_) {
             // Ignore malformed event frames.
@@ -79,16 +86,50 @@ class BridgeWsClient {
     }
   }
 
-  void send(String type, {String? sessionId, Map<String, dynamic>? payload}) {
+  String? send(String type, {String? sessionId, Map<String, dynamic>? payload}) {
     final ch = _channel;
-    if (ch == null) return;
-    final reqId = 'req_${DateTime.now().microsecondsSinceEpoch}';
+    if (ch == null) return null;
+    final reqId = 'req_${DateTime.now().microsecondsSinceEpoch}_${_pending.length}';
     ch.sink.add(jsonEncode({
       'id': reqId,
       'type': type,
       if (sessionId != null) 'sessionId': sessionId,
       'payload': payload ?? {},
     }));
+    return reqId;
+  }
+
+  Future<Map<String, dynamic>> request(
+    String type, {
+    String? sessionId,
+    Map<String, dynamic>? payload,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final ch = _channel;
+    if (ch == null || _disposed) {
+      throw StateError('WebSocket 未连接');
+    }
+    final reqId = 'req_${DateTime.now().microsecondsSinceEpoch}_${_pending.length}';
+    final completer = Completer<Map<String, dynamic>>();
+    _pending[reqId] = completer;
+    try {
+      ch.sink.add(jsonEncode({
+        'id': reqId,
+        'type': type,
+        if (sessionId != null) 'sessionId': sessionId,
+        'payload': payload ?? {},
+      }));
+    } catch (e) {
+      _pending.remove(reqId);
+      rethrow;
+    }
+    return completer.future.timeout(
+      timeout,
+      onTimeout: () {
+        _pending.remove(reqId);
+        throw TimeoutException('请求超时：$type');
+      },
+    );
   }
 
   void _startPing() {
@@ -98,11 +139,21 @@ class BridgeWsClient {
     });
   }
 
+  void _failPending() {
+    for (final completer in _pending.values) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('WebSocket 已断开'));
+      }
+    }
+    _pending.clear();
+  }
+
   void _handleDisconnect() {
     _pingTimer?.cancel();
     _sub?.cancel();
     _sub = null;
     _channel = null;
+    _failPending();
     onConnectionChanged(false);
     if (_disposed) return;
 
@@ -120,5 +171,6 @@ class BridgeWsClient {
     _sub?.cancel();
     _channel?.sink.close();
     _channel = null;
+    _failPending();
   }
 }

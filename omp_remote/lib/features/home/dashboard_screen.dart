@@ -102,10 +102,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     );
   }
 
-  void _openNewSessionDialog(BuildContext context, HostConfig host) {
+  void _openNewSessionDialog(BuildContext context, HostConfig host, List<String> roles) {
     final cwdController = TextEditingController();
     final promptController = TextEditingController();
-    String modelRole = 'default';
+    final availableRoles = roles.isEmpty ? const ['default'] : roles;
+    String modelRole = availableRoles.contains('default') ? 'default' : availableRoles.first;
 
     showModalBottomSheet<void>(
       context: context,
@@ -142,7 +143,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
-                children: ['default', 'smol', 'slow', 'plan'].map((role) {
+                children: availableRoles.map((role) {
                   return ChoiceChip(
                     label: Text(role),
                     selected: modelRole == role,
@@ -219,6 +220,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
 
     final sessionsAsync = ref.watch(sessionsProvider);
+    final rolesAsync = ref.watch(modelRolesProvider);
+    final modelRoles = (rolesAsync.valueOrNull ?? const {'default': ''}).keys.toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -272,7 +275,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       floatingActionButton: FloatingActionButton.extended(
         icon: const Icon(Icons.add_rounded),
         label: const Text('新建任务'),
-        onPressed: () => _openNewSessionDialog(context, activeHost),
+        onPressed: () => _openNewSessionDialog(
+          context,
+          activeHost,
+          modelRoles.isEmpty ? const ['default'] : modelRoles,
+        ),
       ),
       body: Column(
         children: [

@@ -26,6 +26,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
   bool _loading = true;
   String? _error;
   late String _modelRole;
+  String? _switchingRole;
 
   @override
   void initState() {
@@ -97,7 +98,6 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     ref.read(wsControllerProvider.notifier).sendPrompt(
           widget.session.sessionId,
           text,
-          modelRole: _modelRole,
         );
     setState(() {
       _entries.add(
@@ -112,6 +112,22 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
       );
       _inputController.clear();
     });
+  }
+
+  Future<void> _switchModelRole(String role, String currentRole) async {
+    if (role == currentRole || _switchingRole != null) return;
+    setState(() => _switchingRole = role);
+    final error = await ref
+        .read(wsControllerProvider.notifier)
+        .setModelRole(widget.session.sessionId, role);
+    if (!mounted) return;
+    setState(() {
+      _switchingRole = null;
+      if (error == null) _modelRole = role;
+    });
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    }
   }
 
   void _openApprovalSheet(PendingApproval approval) {
@@ -142,6 +158,12 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     final pendingApproval = wsState.pendingApprovals[widget.session.sessionId];
     final streamText = wsState.streamingBuffers[widget.session.sessionId] ?? '';
     final host = ref.watch(activeHostProvider);
+    final rolesMap = ref.watch(modelRolesProvider).valueOrNull ?? const {'default': ''};
+    final roles = rolesMap.keys.toList();
+    if (roles.isEmpty) roles.add('default');
+    final currentRole = roles.contains(_modelRole)
+        ? _modelRole
+        : (roles.contains('default') ? 'default' : roles.first);
 
     return Scaffold(
       appBar: AppBar(
@@ -258,14 +280,33 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
                         child: SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
-                            children: ['default', 'smol', 'slow', 'plan'].map((role) {
+                            children: roles.map((role) {
+                              final modelSpec = rolesMap[role] ?? '';
                               return Padding(
                                 padding: const EdgeInsets.only(right: 6),
-                                child: ChoiceChip(
-                                  label: Text(role, style: const TextStyle(fontSize: 11)),
-                                  visualDensity: VisualDensity.compact,
-                                  selected: _modelRole == role,
-                                  onSelected: (_) => setState(() => _modelRole = role),
+                                child: Tooltip(
+                                  message: modelSpec.isEmpty ? role : '$role · $modelSpec',
+                                  child: ChoiceChip(
+                                    label: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (_switchingRole == role) ...[
+                                          const SizedBox(
+                                            width: 10,
+                                            height: 10,
+                                            child: CircularProgressIndicator(strokeWidth: 1.5),
+                                          ),
+                                          const SizedBox(width: 4),
+                                        ],
+                                        Text(role, style: const TextStyle(fontSize: 11)),
+                                      ],
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: currentRole == role,
+                                    onSelected: _switchingRole != null
+                                        ? null
+                                        : (_) => _switchModelRole(role, currentRole),
+                                  ),
                                 ),
                               );
                             }).toList(),

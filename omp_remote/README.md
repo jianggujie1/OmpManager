@@ -34,7 +34,7 @@ lib/
     ├── home/
     │   └── dashboard_screen.dart     # 顶部 Host Switcher + Needs you 置顶 + 状态筛选
     ├── thread/
-    │   ├── thread_screen.dart        # 流式对话、工具折叠卡片、模型角色切换、Stop 中断
+    │   ├── thread_screen.dart        # 流式对话、链接/文件/图片卡片、模型角色切换、Stop 中断
     │   └── approval_sheet.dart       # 单手操作的 Approval / Choice BottomSheet
     ├── hosts/
     │   ├── pair_host_screen.dart     # 扫描二维码配对，或粘贴 JSON / 手动输入 URL + 配对码

@@ -62,6 +62,7 @@ src/
 ├── core/
 │   ├── auth.ts              # 配对码、设备 Token 存储与吊销
 │   ├── event_buffer.ts      # 单调 seq + epoch 环形缓冲（断线补发）
+│   ├── model_roles.ts       # 读取 ~/.omp/agent/config.yml 的 modelRoles
 │   ├── rpc_manager.ts       # 管理 `omp --mode rpc` 子进程与 NDJSON 映射
 │   ├── session_store.ts     # 解析 ~/.omp/agent/sessions/*.jsonl（跳过 256B title 槽位）
 │   └── stats_reader.ts      # 只读 ~/.omp/stats.db（含 SQLITE_BUSY 重试退避）
@@ -74,6 +75,7 @@ src/
 
 ## 注意事项
 
+- **模型角色**：`GET /api/config/models` 返回宿主机 `config.yml` 的 `modelRoles`；App 切换角色时发送 WS `session.set_model_role { role }`，bridge 通过 `get_model_picker` / `set_model` 在运行中的 omp 进程上真实切换模型，并把角色写入会话 `model_change` 记录。
 - **RPC 字段映射**：`src/core/rpc_manager.ts` 内置了对常见 NDJSON 事件的宽松映射与原始透传（`raw`），接入具体版本 `omp` 时请对照 `can1357/oh-my-pi` 的 `docs/rpc.md` 校准指令与事件字段名。
 - **续接分支（continuation）**：桌面端与 bridge 同时操作同一会话时，omp 的 session lease 会把后写入者挪到同目录的新姐妹文件（header 带 `continuationOf`）。`session_store.ts` 会把这些文件折叠为一条会话并按最新轮次选代表分支；`getEntries` / `resume` / `prompt` 自动跟随最新分支，WS 事件仍按客户端请求的 session id 推送。回合结束约 2 秒后 bridge 会关闭该 `omp --mode rpc` 子进程释放 lease，避免后续 resume 再次被迫分叉。
 - **统计库表结构**：`src/core/stats_reader.ts` 会自动探测表结构并以 `{ readonly: true }` 打开；如你的 `omp` 版本调整了 `stats.db` 列名，在 `querySummary()` 中微调 SQL 即可。

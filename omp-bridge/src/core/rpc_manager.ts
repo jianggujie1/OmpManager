@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readConfiguredModelRoles } from "./model_roles.ts";
 import { findOmpBinary } from "../platform/paths.ts";
 import { killProcessTree, spawnOmpRpc, type OmpRpcProcess } from "../platform/process.ts";
 import type { SessionStatus } from "../types.ts";
@@ -50,6 +51,22 @@ export interface ManagedSession {
 }
 
 export type RpcEventSink = (sessionId: string, eventType: string, payload: Record<string, unknown>) => void;
+
+export interface ModelRoleResult {
+  role: string;
+  provider: string;
+  modelId: string;
+  name: string | null;
+}
+
+interface ModelPickerRow {
+  provider?: string;
+  id?: string | null;
+  name?: string;
+  role?: string;
+  roles?: Array<{ role?: string; label?: string }>;
+  thinkingLevel?: string;
+}
 
 function rpcError(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
@@ -111,9 +128,12 @@ export class RpcManager {
           : `sess_${randomBytes(6).toString("hex")}`;
       managed.ompSessionId = sessionId;
       this.bind(managed, sessionId);
+      if (opts.modelRole && opts.modelRole !== "default") {
+        await this.setModelRole(sessionId, opts.modelRole);
+      }
       this.onEvent(sessionId, "session.updated", {});
       if (opts.initialPrompt && opts.initialPrompt.trim()) {
-        await this.sendPrompt(sessionId, opts.initialPrompt, opts.modelRole);
+        await this.sendPrompt(sessionId, opts.initialPrompt);
       }
       return {
         sessionId,
@@ -169,13 +189,35 @@ export class RpcManager {
     }
   }
 
-  async sendPrompt(sessionId: string, text: string, modelRole?: string): Promise<void> {
+  /** Switches the active omp process to the model configured for `role`. */
+  async setModelRole(sessionId: string, role: string): Promise<ModelRoleResult> {
+    const managed = this.requireSession(sessionId);
+    const normalizedRole = role.trim();
+    if (!normalizedRole) {
+      throw rpcError("INVALID_PAYLOAD", "Model role is empty.");
+    }
+    const resolved = await this.resolveModelRole(managed, normalizedRole);
+    const res = await this.sendCommand(managed, {
+      type: "set_model",
+      provider: resolved.provider,
+      modelId: resolved.modelId,
+      role: normalizedRole,
+    });
+    if (res.success !== true) {
+      throw rpcError("OMP_RPC_ERROR", String(res.error ?? `set_model failed for role ${normalizedRole}`));
+    }
+    managed.modelRole = normalizedRole;
+    this.emit(managed, "session.updated", {});
+    if (managed.status === "idle") this.scheduleIdleClose(managed);
+    return resolved;
+  }
+
+  async sendPrompt(sessionId: string, text: string): Promise<void> {
     const managed = this.requireSession(sessionId);
     if (managed.idleTimer) {
       clearTimeout(managed.idleTimer);
       managed.idleTimer = undefined;
     }
-    if (modelRole) managed.modelRole = modelRole;
     managed.status = "running";
     this.onEvent(sessionId, "session.updated", {});
     const res = await this.sendCommand(managed, { type: "prompt", message: text }, PROMPT_TIMEOUT_MS);
@@ -381,6 +423,53 @@ export class RpcManager {
       pending.reject(err);
       managed.pendingCommands.delete(id);
     }
+  }
+
+  private async queryModelPicker(managed: ManagedSession, query: string, limit: number): Promise<ModelPickerRow[]> {
+    const res = await this.sendCommand(managed, { type: "get_model_picker", query, limit });
+    if (res.success !== true) {
+      throw rpcError("OMP_RPC_ERROR", String(res.error ?? "get_model_picker failed"));
+    }
+    const data = res.data && typeof res.data === "object" ? (res.data as Record<string, unknown>) : {};
+    const rows = Array.isArray(data.rows) ? (data.rows as ModelPickerRow[]) : [];
+    return rows;
+  }
+
+  private async resolveModelRole(managed: ManagedSession, role: string): Promise<ModelRoleResult> {
+    // omp's own model picker knows about configured quick roles (default/smol/slow/...) and
+    // auto-mapped roles (vision/plan/task/...). Ask it first so the mapping stays in sync
+    // with the host's config.yml and model catalog.
+    const quickRows = await this.queryModelPicker(managed, `@${role}`, 20);
+    let row = quickRows.find((candidate) => candidate.role === role);
+    if (!row || !row.provider || !row.id) {
+      const allRows = await this.queryModelPicker(managed, "", 200);
+      row = allRows.find((candidate) =>
+        Array.isArray(candidate.roles) &&
+        candidate.roles.some((entry) => entry.role === role || entry.label === role),
+      );
+    }
+
+    if (row?.provider && row.id) {
+      return {
+        role,
+        provider: row.provider,
+        modelId: row.id,
+        name: typeof row.name === "string" ? row.name : null,
+      };
+    }
+
+    // Fallback to the configured `modelRoles` entry (`provider/model-id`).
+    const configured = readConfiguredModelRoles().find((entry) => entry.role === role)?.model ?? "";
+    const slash = configured.indexOf("/");
+    if (slash > 0 && slash < configured.length - 1) {
+      return {
+        role,
+        provider: configured.slice(0, slash),
+        modelId: configured.slice(slash + 1),
+        name: null,
+      };
+    }
+    throw rpcError("MODEL_ROLE_NOT_CONFIGURED", `Model role "${role}" is not configured on this host.`);
   }
 
   private scheduleIdleClose(managed: ManagedSession): void {

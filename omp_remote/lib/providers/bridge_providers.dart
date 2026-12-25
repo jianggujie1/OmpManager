@@ -198,11 +198,30 @@ class WsController extends StateNotifier<WsState> {
     _client?.send('session.unsubscribe', sessionId: sessionId);
   }
 
-  void sendPrompt(String sessionId, String text, {String modelRole = 'default'}) {
+  void sendPrompt(String sessionId, String text) {
     _client?.send('session.prompt', sessionId: sessionId, payload: {
       'text': text,
-      'modelRole': modelRole,
     });
+  }
+
+  Future<String?> setModelRole(String sessionId, String role) async {
+    final client = _client;
+    if (client == null) return 'WebSocket 未连接';
+    try {
+      final response = await client.request(
+        'session.set_model_role',
+        sessionId: sessionId,
+        payload: {'role': role},
+      );
+      final payload = (response['payload'] as Map<String, dynamic>?) ?? {};
+      if (response['type'] == 'server.ack' && payload['ok'] != false) {
+        _ref.invalidate(sessionsProvider);
+        return null;
+      }
+      return payload['message']?.toString() ?? '切换模型角色失败';
+    } catch (e) {
+      return '$e';
+    }
   }
 
   void abortSession(String sessionId) {
@@ -250,6 +269,17 @@ final sessionsProvider = FutureProvider<List<SessionSummary>>((ref) async {
   final api = ref.watch(bridgeApiProvider);
   if (api == null) return [];
   return api.listSessions(limit: 80);
+});
+
+final modelRolesProvider = FutureProvider<Map<String, String>>((ref) async {
+  final api = ref.watch(bridgeApiProvider);
+  if (api == null) return const {'default': ''};
+  try {
+    final roles = await api.getModelRoles();
+    return roles.isEmpty ? const {'default': ''} : roles;
+  } catch (_) {
+    return const {'default': ''};
+  }
 });
 
 final statsProvider = FutureProvider.family<StatsSummary?, String>((ref, range) async {
