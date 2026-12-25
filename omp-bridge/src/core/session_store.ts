@@ -35,7 +35,48 @@ function stripOptionalTitleSlot(rawBuffer: Buffer): { title: string | null; body
   return { title: null, body: rawBuffer.toString("utf8") };
 }
 
-function normalizeEntry(raw: Record<string, unknown>, index: number): SessionEntryDTO {
+function extractMessageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const part of content) {
+    if (typeof part === "string") {
+      if (part.trim()) parts.push(part);
+      continue;
+    }
+    if (!part || typeof part !== "object") continue;
+    const block = part as Record<string, unknown>;
+    // Only surface plain text/rich-text blocks; skip thinking, tool calls, images, etc.
+    if (typeof block.text === "string" && block.type !== "thinking") {
+      if (block.text.trim()) parts.push(block.text);
+    }
+  }
+  return parts.join("\n");
+}
+
+/**
+ * Mobile clients only need the conversation itself (user prompts and assistant replies).
+ * Metadata records (custom, model_usage, model_change, credential_pin, ...) and internal
+ * messages (developer, toolResult, tool calls) are skipped so the transcript stays clean.
+ */
+function normalizeEntry(raw: Record<string, unknown>, index: number): SessionEntryDTO | null {
+  const rawType = typeof raw.type === "string" ? raw.type : "";
+  const messageObj =
+    raw.message && typeof raw.message === "object" ? (raw.message as Record<string, unknown>) : raw;
+
+  let role: string | undefined;
+  if (rawType === "message") {
+    role = typeof messageObj.role === "string" ? messageObj.role : undefined;
+  } else if (rawType === "user" || rawType === "assistant") {
+    role = rawType;
+  } else {
+    return null;
+  }
+  if (role !== "user" && role !== "assistant") return null;
+
+  const content = extractMessageText(messageObj.content);
+  if (!content.trim()) return null;
+
   const id = typeof raw.id === "string" ? raw.id : `entry_${index}`;
   const parentId = typeof raw.parentId === "string" ? raw.parentId : null;
   const timestamp =
@@ -45,44 +86,14 @@ function normalizeEntry(raw: Record<string, unknown>, index: number): SessionEnt
         ? raw.ts
         : new Date(0).toISOString();
 
-  const rawType = typeof raw.type === "string" ? raw.type : "unknown";
-  let kind: EntryKind = "unknown";
-  if (rawType === "message" || rawType === "user" || rawType === "assistant") kind = "message";
-  else if (rawType === "tool_call" || rawType === "toolCall") kind = "tool_call";
-  else if (rawType === "tool_result" || rawType === "toolResult") kind = "tool_result";
-  else if (rawType === "thinking") kind = "thinking";
-  else if (rawType === "approval") kind = "approval";
-  else if (rawType === "system") kind = "system";
-
-  const messageObj =
-    raw.message && typeof raw.message === "object" ? (raw.message as Record<string, unknown>) : raw;
-  const role = typeof messageObj.role === "string" ? messageObj.role : rawType === "user" ? "user" : undefined;
-
-  let content: string | undefined;
-  if (typeof messageObj.content === "string") {
-    content = messageObj.content;
-  } else if (Array.isArray(messageObj.content)) {
-    content = messageObj.content
-      .map((part) => {
-        if (typeof part === "string") return part;
-        if (part && typeof part === "object" && typeof (part as Record<string, unknown>).text === "string") {
-          return (part as Record<string, unknown>).text;
-        }
-        return "";
-      })
-      .filter(Boolean)
-      .join("\n");
-  }
-
   return {
     id,
     parentId,
     index,
-    kind,
-    ...(role ? { role } : {}),
+    kind: "message" as EntryKind,
+    role,
     timestamp,
-    ...(content ? { content } : {}),
-    raw: kind === "unknown" ? raw : null,
+    content,
   };
 }
 
@@ -125,7 +136,47 @@ export class SessionStore {
         return null;
       }
 
-      const entries = records.slice(1).map((r, i) => normalizeEntry(r, i));
+      const rawEntries: SessionEntryDTO[] = [];
+      for (const record of records.slice(1)) {
+        const entry = normalizeEntry(record, rawEntries.length);
+        if (entry) rawEntries.push(entry);
+      }
+      // Each round = one user prompt + the final assistant reply of that round.
+      // Intermediate assistant narration before tool calls is noise on a phone screen.
+      const entries: SessionEntryDTO[] = [];
+      let pendingUser: SessionEntryDTO | null = null;
+      let lastAssistant: SessionEntryDTO | null = null;
+      const flush = () => {
+        if (pendingUser) {
+          pendingUser.index = entries.length;
+          entries.push(pendingUser);
+          pendingUser = null;
+        }
+        if (lastAssistant) {
+          lastAssistant.index = entries.length;
+          entries.push(lastAssistant);
+          lastAssistant = null;
+        }
+      };
+      for (const entry of rawEntries) {
+        if (entry.role === "user") {
+          flush();
+          pendingUser = entry;
+        } else {
+          lastAssistant = entry;
+        }
+      }
+      flush();
+      let latestTitleChange = "";
+      for (const record of records.slice(1)) {
+        if (
+          record.type === "title_change" &&
+          typeof record.title === "string" &&
+          record.title.trim().length > 0
+        ) {
+          latestTitleChange = record.title;
+        }
+      }
       const stat = statSync(filePath);
       const leafId = entries.length > 0 ? entries[entries.length - 1].id : null;
       const createdAt = typeof header.timestamp === "string" ? header.timestamp : stat.birthtime.toISOString();
@@ -133,7 +184,12 @@ export class SessionStore {
 
       return {
         sessionId: header.id,
-        title: slotTitle || (typeof header.title === "string" ? header.title : "") || path.basename(filePath, ".jsonl"),
+        title:
+          slotTitle ||
+          latestTitleChange ||
+          (typeof header.title === "string" ? header.title : "") ||
+          (typeof header.cwd === "string" && header.cwd ? path.basename(header.cwd) : "") ||
+          "未命名会话",
         cwd: typeof header.cwd === "string" ? header.cwd : "",
         createdAt,
         updatedAt,

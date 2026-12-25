@@ -67,8 +67,14 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     try {
       final entries = await api.getEntries(widget.session.sessionId, limit: 200);
       if (!mounted) return;
+      final visible = entries
+          .where((e) =>
+              e.kind == 'message' &&
+              (e.role == 'user' || e.role == 'assistant') &&
+              e.content.trim().isNotEmpty)
+          .toList();
       setState(() {
-        _entries = entries;
+        _entries = visible;
         _loading = false;
         _error = null;
       });
@@ -211,12 +217,9 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
                             return _MessageBubble(role: 'assistant', content: streamText, isStreaming: true);
                           }
                           final entry = _entries[i];
-                          if (entry.kind == 'tool_call' || entry.kind == 'tool_result') {
-                            return _ToolCollapseCard(entry: entry);
-                          }
                           return _MessageBubble(
-                            role: entry.role ?? entry.kind,
-                            content: entry.content.isEmpty ? '[${entry.kind}]' : entry.content,
+                            role: entry.role ?? 'assistant',
+                            content: entry.content,
                           );
                         },
                       ),
@@ -329,38 +332,4 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-class _ToolCollapseCard extends StatelessWidget {
-  final SessionEntry entry;
 
-  const _ToolCollapseCard({required this.entry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: ExpansionTile(
-        dense: true,
-        leading: Icon(
-          entry.kind == 'tool_call' ? Icons.build_rounded : Icons.check_circle_outline_rounded,
-          size: 16,
-          color: Colors.white60,
-        ),
-        title: Text(entry.kind, style: const TextStyle(fontSize: 12, color: Colors.white70)),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: SelectableText(
-              entry.content,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Colors.white70),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
