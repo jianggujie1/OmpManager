@@ -5,6 +5,7 @@ import '../models.dart';
 class HostStorage {
   static const _keyHosts = 'omp_remote_hosts_v1';
   static const _keyActiveHostId = 'omp_remote_active_host_id_v1';
+  static const _keyThemeMode = 'omp_remote_theme_mode_v1';
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
@@ -23,6 +24,12 @@ class HostStorage {
   }
 
   Future<String?> loadActiveHostId() => _storage.read(key: _keyActiveHostId);
+
+  Future<String?> loadThemeMode() => _storage.read(key: _keyThemeMode);
+
+  Future<void> saveThemeMode(String mode) {
+    return _storage.write(key: _keyThemeMode, value: mode);
+  }
 
   Future<void> saveActiveHostId(String? hostId) async {
     if (hostId == null) {

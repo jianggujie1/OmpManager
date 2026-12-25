@@ -134,9 +134,10 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (_) => ApprovalSheet(
         approval: approval,
@@ -158,6 +159,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     final pendingApproval = wsState.pendingApprovals[widget.session.sessionId];
     final streamText = wsState.streamingBuffers[widget.session.sessionId] ?? '';
     final host = ref.watch(activeHostProvider);
+    final c = context.appColors;
     final rolesMap = ref.watch(modelRolesProvider).valueOrNull ?? const {'default': ''};
     final roles = rolesMap.keys.toList();
     if (roles.isEmpty) roles.add('default');
@@ -165,78 +167,88 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
         ? _modelRole
         : (roles.contains('default') ? 'default' : roles.first);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.session.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
-            if (widget.session.cwd.isNotEmpty)
+    return AppBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          titleSpacing: 4,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                widget.session.cwd,
+                widget.session.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: c.textPrimary),
               ),
+              if (widget.session.cwd.isNotEmpty)
+                Text(
+                  widget.session.cwd,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: c.textTertiary),
+                ),
+            ],
+          ),
+          actions: [
+            IconButton(
+              tooltip: '中止当前轮次',
+              icon: Icon(Icons.stop_circle_outlined, color: c.danger),
+              onPressed: () =>
+                  ref.read(wsControllerProvider.notifier).abortSession(widget.session.sessionId),
+            ),
+            IconButton(
+              tooltip: '刷新记录',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: () => _loadEntries(),
+            ),
+            const SizedBox(width: 4),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: '中止当前轮次',
-            icon: const Icon(Icons.stop_circle_outlined, color: AppTheme.danger),
-            onPressed: () => ref.read(wsControllerProvider.notifier).abortSession(widget.session.sessionId),
-          ),
-          IconButton(
-            tooltip: '刷新记录',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => _loadEntries(),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (pendingApproval != null)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppTheme.needsYou.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.needsYou),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.pan_tool_rounded, color: AppTheme.needsYou, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      pendingApproval.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+        body: Column(
+          children: [
+            if (pendingApproval != null)
+              GlassPanel(
+                margin: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                radius: 20,
+                color: c.needsYou.withValues(alpha: 0.12),
+                borderColor: c.needsYou.withValues(alpha: 0.5),
+                child: Row(
+                  children: [
+                    Icon(Icons.pan_tool_rounded, color: c.needsYou, size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        pendingApproval.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary),
+                      ),
                     ),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppTheme.needsYou,
-                      foregroundColor: Colors.black,
-                      visualDensity: VisualDensity.compact,
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.needsYou,
+                        foregroundColor: c.onAccent,
+                        visualDensity: VisualDensity.compact,
+                        minimumSize: const Size(58, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      onPressed: () => _openApprovalSheet(pendingApproval),
+                      child: const Text('处理'),
                     ),
-                    onPressed: () => _openApprovalSheet(pendingApproval),
-                    child: const Text('处理'),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? Center(child: Text('加载失败：$_error'))
+            Expanded(
+              child: _loading
+                  ? Center(child: CircularProgressIndicator(color: c.accent))
+                  : _error != null
+                      ? Center(child: Text('加载失败：$_error', style: TextStyle(color: c.textSecondary)))
                     : ListView.builder(
                         controller: _scrollController,
-                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
                         itemCount: _entries.length + (streamText.isNotEmpty ? 1 : 0),
                         itemBuilder: (_, i) {
                           if (i == _entries.length) {
@@ -263,19 +275,20 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           ),
           SafeArea(
             top: false,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              decoration: const BoxDecoration(
-                color: AppTheme.surface,
-                border: Border(top: BorderSide(color: AppTheme.border)),
-              ),
+            child: GlassPanel(
+              margin: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+              padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+              radius: 26,
+              color: c.glassStrong,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     children: [
-                      const Text('模型角色：', style: TextStyle(fontSize: 12, color: Colors.white60)),
-                      const SizedBox(width: 6),
+                      Icon(Icons.tune_rounded, size: 15, color: c.textTertiary),
+                      const SizedBox(width: 5),
+                      Text('模型角色', style: TextStyle(fontSize: 12, color: c.textTertiary)),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
@@ -291,14 +304,17 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         if (_switchingRole == role) ...[
-                                          const SizedBox(
+                                          SizedBox(
                                             width: 10,
                                             height: 10,
-                                            child: CircularProgressIndicator(strokeWidth: 1.5),
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 1.5,
+                                              color: c.accent,
+                                            ),
                                           ),
                                           const SizedBox(width: 4),
                                         ],
-                                        Text(role, style: const TextStyle(fontSize: 11)),
+                                        Text(role, style: const TextStyle(fontSize: 11.5)),
                                       ],
                                     ),
                                     visualDensity: VisualDensity.compact,
@@ -315,7 +331,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
@@ -323,16 +339,37 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
                           controller: _inputController,
                           minLines: 1,
                           maxLines: 4,
-                          decoration: const InputDecoration(
+                          style: TextStyle(fontSize: 14.5, color: c.textPrimary),
+                          decoration: InputDecoration(
                             hintText: '给 omp 发送指令...',
+                            hintStyle: TextStyle(color: c.textTertiary, fontSize: 14),
                             isDense: true,
+                            filled: false,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      IconButton.filled(
-                        icon: const Icon(Icons.arrow_upward_rounded),
-                        onPressed: _send,
+                      const SizedBox(width: 6),
+                      Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: c.accent,
+                          boxShadow: [
+                            BoxShadow(
+                              color: c.accent.withValues(alpha: 0.35),
+                              blurRadius: 14,
+                              offset: const Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: IconButton(
+                          tooltip: '发送',
+                          icon: Icon(Icons.arrow_upward_rounded, color: c.onAccent, size: 20),
+                          onPressed: _send,
+                        ),
                       ),
                     ],
                   ),
@@ -341,6 +378,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -432,19 +470,19 @@ class _MessageBubble extends StatelessWidget {
       fit: fit,
       loadingBuilder: (context, child, progress) {
         if (progress == null) return child;
-        return const Center(
+        return Center(
           child: SizedBox(
             width: 20,
             height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: CircularProgressIndicator(strokeWidth: 2, color: context.appColors.accent),
           ),
         );
       },
-      errorBuilder: (_, __, ___) => Container(
-        color: AppTheme.surface,
+      errorBuilder: (context, _, __) => Container(
+        color: context.appColors.surfaceRaised,
         alignment: Alignment.center,
         padding: const EdgeInsets.all(8),
-        child: const Icon(Icons.broken_image_outlined, color: Colors.white38, size: 26),
+        child: Icon(Icons.broken_image_outlined, color: context.appColors.textTertiary, size: 26),
       ),
     );
   }
@@ -453,8 +491,10 @@ class _MessageBubble extends StatelessWidget {
     showDialog<void>(
       context: context,
       barrierColor: Colors.black87,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: AppTheme.bg,
+      builder: (dialogContext) {
+        final c = dialogContext.appColors;
+        return Dialog(
+        backgroundColor: c.surface,
         insetPadding: const EdgeInsets.all(12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -478,7 +518,7 @@ class _MessageBubble extends StatelessWidget {
                       item.label,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: Colors.white60),
+                      style: TextStyle(fontSize: 11, color: c.textSecondary),
                     ),
                   ),
                   IconButton(
@@ -496,19 +536,21 @@ class _MessageBubble extends StatelessWidget {
             ),
           ],
         ),
-      ),
+      );
+      },
     );
   }
 
   Widget _buildMarkdownImage(BuildContext context, MarkdownImageConfig config) {
+    final c = context.appColors;
     final raw = config.uri.toString();
     if (raw.startsWith('data:')) {
-      return const Icon(Icons.image_outlined, color: Colors.white38);
+      return Icon(Icons.image_outlined, color: c.textTertiary);
     }
     final external = isHttpUrl(raw);
     final url = external ? raw : _assetUrl(raw);
     if (url == null || url.isEmpty) {
-      return const Icon(Icons.broken_image_outlined, color: Colors.white38);
+      return Icon(Icons.broken_image_outlined, color: c.textTertiary);
     }
     final item = _ImageItem(url: url, label: config.alt?.isNotEmpty == true ? config.alt! : raw, needsAuth: !external);
     return GestureDetector(
@@ -546,59 +588,48 @@ class _MessageBubble extends StatelessWidget {
     final isUser = role == 'user';
     final rich = isUser ? null : extractRichContent(content);
     final imageItems = _collectImages(rich);
+
+    final c = context.appColors;
     final markdownStyle = MarkdownStyleSheet(
-      p: const TextStyle(color: Colors.white, fontSize: 14, height: 1.45),
-      a: const TextStyle(color: AppTheme.accent, decoration: TextDecoration.underline),
-      code: const TextStyle(
+      p: TextStyle(color: c.textPrimary, fontSize: 14.5, height: 1.55),
+      a: TextStyle(color: c.accent, decoration: TextDecoration.underline, decorationColor: c.accent),
+      code: TextStyle(
         fontFamily: 'monospace',
         fontSize: 12,
-        color: Colors.white,
-        backgroundColor: AppTheme.bg,
+        color: c.textPrimary,
+        backgroundColor: c.codeBg,
       ),
       codeblockDecoration: BoxDecoration(
-        color: AppTheme.bg,
-        borderRadius: BorderRadius.circular(8),
+        color: c.codeBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.border),
       ),
       blockquoteDecoration: BoxDecoration(
-        color: AppTheme.bg,
-        borderRadius: BorderRadius.circular(8),
-        border: const Border(left: BorderSide(color: AppTheme.accent, width: 3)),
+        color: c.codeBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border(left: BorderSide(color: c.accent, width: 3)),
       ),
-      tableBorder: TableBorder.all(color: AppTheme.border, width: 0.6),
+      tableBorder: TableBorder.all(color: c.border, width: 0.6),
       tableCellsPadding: const EdgeInsets.all(6),
     );
 
-    return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(12),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.9),
-        decoration: BoxDecoration(
-          color: isUser ? AppTheme.accent.withValues(alpha: 0.2) : AppTheme.surfaceRaised,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isStreaming
-                ? AppTheme.running.withValues(alpha: 0.7)
-                : isUser
-                    ? AppTheme.accent.withValues(alpha: 0.45)
-                    : AppTheme.border,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (content.trim().isNotEmpty)
-              isUser
-                  ? SelectableText(content)
-                  : MarkdownBody(
-                      data: content,
-                      selectable: true,
-                      styleSheet: markdownStyle,
-                      onTapLink: (text, href, title) => _handleLinkTap(context, href),
-                      sizedImageBuilder: (config) => _buildMarkdownImage(context, config),
-                    ),
+    final bubbleContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (content.trim().isNotEmpty)
+          isUser
+              ? SelectableText(
+                  content,
+                  style: TextStyle(color: c.onAccent, fontSize: 14.5, height: 1.45),
+                )
+              : MarkdownBody(
+                  data: content,
+                  selectable: true,
+                  styleSheet: markdownStyle,
+                  onTapLink: (text, href, title) => _handleLinkTap(context, href),
+                  sizedImageBuilder: (config) => _buildMarkdownImage(context, config),
+                ),
             if (imageItems.isNotEmpty) ...[
               if (content.trim().isNotEmpty) const SizedBox(height: 8),
               Wrap(
@@ -655,8 +686,52 @@ class _MessageBubble extends StatelessWidget {
                     .toList(),
               ),
             ],
-          ],
+      ],
+    );
+
+    if (isUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 12, left: 28),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.86),
+          decoration: BoxDecoration(
+            color: c.bubbleUser,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(22),
+              topRight: Radius.circular(22),
+              bottomLeft: Radius.circular(22),
+              bottomRight: Radius.circular(8),
+            ),
+            border: isStreaming
+                ? Border.all(color: c.running.withValues(alpha: 0.8))
+                : null,
+            boxShadow: [
+              BoxShadow(
+                color: c.shadow,
+                blurRadius: 18,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: bubbleContent,
         ),
+      );
+    }
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: GlassPanel(
+        margin: const EdgeInsets.only(bottom: 12, right: 22),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+        radius: 22,
+        color: c.bubbleAssistant,
+        borderColor: isStreaming
+            ? c.running.withValues(alpha: 0.65)
+            : c.glassBorder,
+        shadow: false,
+        child: bubbleContent,
       ),
     );
   }
@@ -670,12 +745,16 @@ class _RichSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: Colors.white54),
+        Icon(icon, size: 14, color: c.textTertiary),
         const SizedBox(width: 4),
-        Text(label, style: const TextStyle(fontSize: 11, color: Colors.white54, fontWeight: FontWeight.w600)),
+        Text(
+          label,
+          style: TextStyle(fontSize: 11, color: c.textTertiary, fontWeight: FontWeight.w600),
+        ),
       ],
     );
   }
@@ -690,48 +769,57 @@ class _LinkChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     final uri = Uri.tryParse(url);
     final host = uri?.host ?? '';
     final path = '${uri?.path ?? ''}${uri?.hasQuery == true ? '?${uri!.query}' : ''}';
     final displayPath = path.isEmpty ? url : path;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 260),
-      child: Material(
-        color: AppTheme.bg,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.open_in_new_rounded, size: 14, color: AppTheme.accent),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        host.isNotEmpty ? host : url,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.accent),
-                      ),
-                      if (host.isNotEmpty)
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.surfaceRaised,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: c.border),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.open_in_new_rounded, size: 14, color: c.accent),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          displayPath,
+                          host.isNotEmpty ? host : url,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 10, color: Colors.white54),
+                          style: TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600, color: c.accent),
                         ),
-                    ],
+                        if (host.isNotEmpty)
+                          Text(
+                            displayPath,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 10, color: c.textTertiary),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -773,46 +861,55 @@ class _FileChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     final name = _fileName(path);
     return Tooltip(
       message: path,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 240),
-        child: Material(
-          color: AppTheme.bg,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(_iconFor(path), size: 15, color: Colors.white70),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: Colors.white),
-                        ),
-                        if (name != path)
+        child: Container(
+          decoration: BoxDecoration(
+            color: c.surfaceRaised,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.border),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(_iconFor(path), size: 15, color: c.textSecondary),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            path,
+                            name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 10, color: Colors.white54),
+                            style: TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w500, color: c.textPrimary),
                           ),
-                      ],
+                          if (name != path)
+                            Text(
+                              path,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10, color: c.textTertiary),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

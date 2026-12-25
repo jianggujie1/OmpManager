@@ -86,42 +86,62 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
   @override
   Widget build(BuildContext context) {
     final approval = widget.approval;
+    final c = context.appColors;
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 16),
+      top: false,
+      child: GlassPanel(
+        radius: 28,
+        color: c.glassStrong,
+        padding: EdgeInsets.fromLTRB(20, 18, 20, MediaQuery.of(context).viewInsets.bottom + 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(Icons.pan_tool_rounded, color: AppTheme.needsYou, size: 20),
-                const SizedBox(width: 8),
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: c.needsYou.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(Icons.pan_tool_rounded, color: c.needsYou, size: 20),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     approval.title,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
             ),
             if (approval.detail.isNotEmpty) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppTheme.bg,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppTheme.border),
+                  color: c.codeBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: c.border),
                 ),
                 child: SelectableText(
                   approval.detail,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: Colors.white),
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    height: 1.5,
+                    color: c.textPrimary,
+                  ),
                 ),
               ),
             ],
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
             if (approval.options.isNotEmpty) ...[
               Wrap(
                 spacing: 8,
@@ -142,7 +162,7 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
                   );
                 }).toList(),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
             ],
             if (_showTextField) ...[
               TextField(
@@ -156,13 +176,16 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
                           : '输入补充说明或回答...',
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
             ],
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(foregroundColor: AppTheme.danger),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: c.danger,
+                      side: BorderSide(color: c.danger.withValues(alpha: 0.35)),
+                    ),
                     onPressed: () {
                       widget.onSubmit(decision: 'deny');
                       Navigator.pop(context);
@@ -175,10 +198,10 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
                   flex: 2,
                   child: FilledButton(
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppTheme.running,
-                      foregroundColor: Colors.black,
-                      disabledBackgroundColor: AppTheme.border,
-                      disabledForegroundColor: Colors.white54,
+                      backgroundColor: c.running,
+                      foregroundColor: c.onAccent,
+                      disabledBackgroundColor: c.border,
+                      disabledForegroundColor: c.textTertiary,
                     ),
                     onPressed: _canSubmit
                         ? () {
@@ -197,10 +220,10 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
               ],
             ),
             if (_isConfirm) ...[
-              const SizedBox(height: 8),
-              const Text(
+              const SizedBox(height: 10),
+              Text(
                 '选择“允许”确认，选择“拒绝”取消。',
-                style: TextStyle(fontSize: 11, color: Colors.white54),
+                style: TextStyle(fontSize: 11, color: c.textTertiary),
               ),
             ],
           ],

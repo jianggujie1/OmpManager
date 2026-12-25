@@ -41,8 +41,13 @@ class _QrScanScreenState extends State<QrScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     return Scaffold(
+      backgroundColor: Colors.black,
       appBar: AppBar(
+        backgroundColor: Colors.black.withValues(alpha: 0.45),
+        foregroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
         title: const Text('扫描配对二维码'),
         actions: [
           ValueListenableBuilder<MobileScannerState>(
@@ -78,11 +83,12 @@ class _QrScanScreenState extends State<QrScanScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.no_photography_rounded, size: 48, color: AppTheme.danger),
+                      Icon(Icons.no_photography_rounded, size: 48, color: c.danger),
                       const SizedBox(height: 12),
                       Text(
                         denied ? '没有相机权限，请在系统设置中允许后重试。' : '无法打开相机：${error.errorCode.name}',
                         textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white),
                       ),
                       if (!denied) ...[
                         const SizedBox(height: 8),
@@ -104,8 +110,8 @@ class _QrScanScreenState extends State<QrScanScreen> {
                 width: 240,
                 height: 240,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppTheme.accent, width: 3),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: c.accent, width: 3),
                 ),
               ),
             ),
