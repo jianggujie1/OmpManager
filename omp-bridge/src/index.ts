@@ -1,3 +1,4 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ServerWebSocket } from "bun";
@@ -6,7 +7,7 @@ import { EventBuffer } from "./core/event_buffer.ts";
 import { RpcManager } from "./core/rpc_manager.ts";
 import { SessionStore } from "./core/session_store.ts";
 import { StatsReader } from "./core/stats_reader.ts";
-import { findOmpBinary } from "./platform/paths.ts";
+import { findOmpBinary, getBlobsDir } from "./platform/paths.ts";
 import { probeOmpVersion } from "./platform/process.ts";
 import { detectTailscaleInfo } from "./platform/tailscale.ts";
 import {
@@ -181,6 +182,87 @@ export async function startBridgeServer() {
           return errorResponse("INVALID_PAYLOAD", "Device not found.", 404);
         }
         return jsonResponse({ ok: true });
+      }
+
+      const blobMatch = pathname.match(/^\/api\/blobs\/([^/]+)$/);
+      if (blobMatch && req.method === "GET") {
+        const blobId = decodeURIComponent(blobMatch[1]).toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(blobId)) {
+          return errorResponse("INVALID_PAYLOAD", "Invalid blob id.", 400);
+        }
+        const blobsDir = getBlobsDir();
+        let fileName: string | null = null;
+        if (existsSync(blobsDir)) {
+          try {
+            fileName =
+              readdirSync(blobsDir).find((name) => name === blobId || name.startsWith(`${blobId}.`)) ?? null;
+          } catch {
+            fileName = null;
+          }
+        }
+        if (!fileName) {
+          return errorResponse("BLOB_NOT_FOUND", "Blob not found.", 404);
+        }
+        const filePath = path.join(blobsDir, fileName);
+        return new Response(Bun.file(filePath), {
+          headers: { "Cache-Control": "private, max-age=86400", ...CORS_HEADERS },
+        });
+      }
+
+      const assetMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/asset$/);
+      if (assetMatch && req.method === "GET") {
+        const sessionId = decodeURIComponent(assetMatch[1]);
+        const requestedPath = url.searchParams.get("path") || "";
+        if (!requestedPath.trim()) {
+          return errorResponse("INVALID_PAYLOAD", "Missing path.", 400);
+        }
+        const located = sessionStore.findSessionFile(sessionId);
+        if (!located) {
+          return errorResponse("SESSION_NOT_FOUND", `Session ${sessionId} not found.`, 404);
+        }
+        let expanded = requestedPath.trim();
+        if (expanded.startsWith("~/")) {
+          expanded = path.join(os.homedir(), expanded.slice(2));
+        }
+        const resolved = path.isAbsolute(expanded)
+          ? path.resolve(expanded)
+          : path.resolve(located.cwd || process.cwd(), expanded);
+        const ext = path.extname(resolved).toLowerCase().slice(1);
+        const assetTypes: Record<string, string> = {
+          png: "image/png",
+          jpg: "image/jpeg",
+          jpeg: "image/jpeg",
+          webp: "image/webp",
+          gif: "image/gif",
+          bmp: "image/bmp",
+        };
+        const contentType = assetTypes[ext];
+        if (!contentType) {
+          return errorResponse("UNSUPPORTED_MEDIA", "Only image assets are served.", 415);
+        }
+        if (!existsSync(resolved)) {
+          return errorResponse("ASSET_NOT_FOUND", "Asset not found.", 404);
+        }
+        let size = 0;
+        try {
+          const stat = statSync(resolved);
+          if (!stat.isFile()) {
+            return errorResponse("ASSET_NOT_FOUND", "Asset is not a file.", 404);
+          }
+          size = stat.size;
+        } catch {
+          return errorResponse("ASSET_NOT_FOUND", "Asset not accessible.", 404);
+        }
+        if (size > 20 * 1024 * 1024) {
+          return errorResponse("ASSET_TOO_LARGE", "Asset exceeds 20 MB.", 413);
+        }
+        return new Response(Bun.file(resolved), {
+          headers: {
+            "Content-Type": contentType,
+            "Cache-Control": "private, max-age=300",
+            ...CORS_HEADERS,
+          },
+        });
       }
 
       if (pathname === "/api/config/models" && req.method === "GET") {

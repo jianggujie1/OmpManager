@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { getSessionsDir } from "../platform/paths.ts";
-import type { EntryKind, SessionEntryDTO, SessionSummary } from "../types.ts";
+import type { EntryKind, SessionEntryDTO, SessionEntryImage, SessionSummary } from "../types.ts";
 
 const TITLE_SLOT_BYTES = 256;
 
@@ -54,6 +54,29 @@ function extractMessageText(content: unknown): string {
   return parts.join("\n");
 }
 
+function extractMessageImages(content: unknown): SessionEntryImage[] {
+  if (!Array.isArray(content)) return [];
+  const images: SessionEntryImage[] = [];
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    const block = part as Record<string, unknown>;
+    if (block.type !== "image" || typeof block.data !== "string") continue;
+    const raw = block.data.trim();
+    const blobId = raw.startsWith("blob:sha256:")
+      ? raw.slice("blob:sha256:".length)
+      : raw.startsWith("sha256:")
+        ? raw.slice("sha256:".length)
+        : /^[a-f0-9]{64}$/i.test(raw)
+          ? raw
+          : "";
+    if (!/^[a-f0-9]{64}$/i.test(blobId)) continue;
+    const mimeType = typeof block.mimeType === "string" ? block.mimeType : "image/png";
+    if (!mimeType.startsWith("image/")) continue;
+    images.push({ blobId: blobId.toLowerCase(), mimeType });
+  }
+  return images;
+}
+
 /**
  * Mobile clients only need the conversation itself (user prompts and assistant replies).
  * Metadata records (custom, model_usage, model_change, credential_pin, ...) and internal
@@ -75,7 +98,8 @@ function normalizeEntry(raw: Record<string, unknown>, index: number): SessionEnt
   if (role !== "user" && role !== "assistant") return null;
 
   const content = extractMessageText(messageObj.content);
-  if (!content.trim()) return null;
+  const images = extractMessageImages(messageObj.content);
+  if (!content.trim() && images.length === 0) return null;
 
   const id = typeof raw.id === "string" ? raw.id : `entry_${index}`;
   const parentId = typeof raw.parentId === "string" ? raw.parentId : null;
@@ -93,7 +117,8 @@ function normalizeEntry(raw: Record<string, unknown>, index: number): SessionEnt
     kind: "message" as EntryKind,
     role,
     timestamp,
-    content,
+    ...(content.trim() ? { content } : {}),
+    ...(images.length > 0 ? { images } : {}),
   };
 }
 

@@ -115,12 +115,25 @@ class SessionSummary {
       );
 }
 
+class SessionEntryImage {
+  final String blobId;
+  final String mimeType;
+
+  const SessionEntryImage({required this.blobId, required this.mimeType});
+
+  factory SessionEntryImage.fromJson(Map<String, dynamic> json) => SessionEntryImage(
+        blobId: json['blobId'] as String? ?? '',
+        mimeType: json['mimeType'] as String? ?? 'image/png',
+      );
+}
+
 class SessionEntry {
   final String id;
   final int index;
   final String kind;
   final String? role;
   final String content;
+  final List<SessionEntryImage> images;
   final DateTime timestamp;
   final bool isStreaming;
 
@@ -130,6 +143,7 @@ class SessionEntry {
     required this.kind,
     this.role,
     required this.content,
+    this.images = const [],
     required this.timestamp,
     this.isStreaming = false,
   });
@@ -140,6 +154,10 @@ class SessionEntry {
         kind: json['kind'] as String? ?? 'unknown',
         role: json['role'] as String?,
         content: json['content'] as String? ?? '',
+        images: ((json['images'] as List<dynamic>?) ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(SessionEntryImage.fromJson)
+            .toList(),
         timestamp: DateTime.tryParse(json['timestamp'] as String? ?? '') ?? DateTime.now(),
       );
 
@@ -149,6 +167,7 @@ class SessionEntry {
         kind: kind,
         role: role,
         content: content ?? this.content,
+        images: images,
         timestamp: timestamp,
         isStreaming: isStreaming ?? this.isStreaming,
       );

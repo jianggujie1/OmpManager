@@ -18,6 +18,10 @@ export function getStatsDbPath(): string {
   return path.join(getOmpDir(), "stats.db");
 }
 
+export function getBlobsDir(): string {
+  return path.join(getOmpDir(), "agent", "blobs");
+}
+
 export function getBridgeDataDir(): string {
   if (process.env.OMP_BRIDGE_DATA_DIR) {
     return process.env.OMP_BRIDGE_DATA_DIR;

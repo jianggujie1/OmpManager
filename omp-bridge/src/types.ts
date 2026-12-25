@@ -41,6 +41,11 @@ export interface ToolCallSummary {
   status: "started" | "progress" | "completed" | "failed";
 }
 
+export interface SessionEntryImage {
+  blobId: string;
+  mimeType: string;
+}
+
 export interface SessionEntryDTO {
   id: string;
   parentId: string | null;
@@ -49,6 +54,7 @@ export interface SessionEntryDTO {
   role?: string;
   timestamp: string;
   content?: string;
+  images?: SessionEntryImage[];
   toolCalls?: ToolCallSummary[];
   raw: unknown | null;
 }
