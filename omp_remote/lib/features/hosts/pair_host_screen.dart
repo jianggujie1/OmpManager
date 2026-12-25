@@ -5,6 +5,7 @@ import '../../core/network/bridge_api.dart';
 import '../../core/platform_info.dart';
 import '../../core/theme.dart';
 import '../../providers/bridge_providers.dart';
+import 'qr_scan_screen.dart';
 
 class PairHostScreen extends ConsumerStatefulWidget {
   const PairHostScreen({super.key});
@@ -28,16 +29,69 @@ class _PairHostScreenState extends ConsumerState<PairHostScreen> {
     super.dispose();
   }
 
+  ({String baseUrl, String pairCode}) _decodePayload(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      throw const FormatException('二维码内容为空。');
+    }
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      throw const FormatException('二维码不是 omp-bridge pair 生成的配对内容。');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('配对内容格式不正确。');
+    }
+    final baseUrl = (decoded['baseUrl'] as String? ?? '').trim();
+    final pairCode = (decoded['pairCode'] as String? ?? '').trim();
+    if (baseUrl.isEmpty || pairCode.isEmpty) {
+      throw const FormatException('配对内容缺少 baseUrl 或 pairCode。');
+    }
+    final expiresAt = decoded['expiresAt'];
+    if (expiresAt is String && expiresAt.isNotEmpty) {
+      final expiry = DateTime.tryParse(expiresAt);
+      if (expiry != null && expiry.isBefore(DateTime.now().toUtc())) {
+        throw const FormatException('二维码已过期，请在宿主机重新运行 omp-bridge pair。');
+      }
+    }
+    return (baseUrl: baseUrl, pairCode: pairCode);
+  }
+
+  void _applyPayload(String raw) {
+    final payload = _decodePayload(raw);
+    _urlController.text = payload.baseUrl;
+    _codeController.text = payload.pairCode;
+  }
+
   void _applyJsonPayload() {
     try {
-      final map =
-          jsonDecode(_jsonController.text.trim()) as Map<String, dynamic>;
-      _urlController.text = (map['baseUrl'] as String? ?? '').trim();
-      _codeController.text = (map['pairCode'] as String? ?? '').trim();
-      setState(() => _error = null);
+      setState(() {
+        _applyPayload(_jsonController.text);
+        _error = null;
+      });
+    } on FormatException catch (e) {
+      setState(() => _error = e.message);
     } catch (_) {
       setState(() => _error = 'JSON 格式不正确，请直接粘贴 omp-bridge pair 的输出。');
     }
+  }
+
+  Future<void> _scanQr() async {
+    final raw = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const QrScanScreen()),
+    );
+    if (!mounted || raw == null) return;
+    try {
+      setState(() {
+        _applyPayload(raw);
+        _error = null;
+      });
+    } on FormatException catch (e) {
+      setState(() => _error = e.message);
+      return;
+    }
+    await _submit();
   }
 
   Future<void> _submit() async {
@@ -63,6 +117,7 @@ class _PairHostScreenState extends ConsumerState<PairHostScreen> {
       await ref.read(hostsProvider.notifier).addOrUpdateHost(host);
       if (mounted) Navigator.pop(context);
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = '配对失败：$e';
         _submitting = false;
@@ -78,10 +133,31 @@ class _PairHostScreenState extends ConsumerState<PairHostScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           const Text(
-            '在宿主机运行 omp-bridge pair，将生成的 JSON 粘贴到这里（后续可接入扫码）。',
+            '在宿主机运行 omp-bridge pair，用手机扫描终端里的二维码即可配对；也可以粘贴 JSON 或手动填写。',
             style: TextStyle(color: Colors.white70),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.icon(
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('扫描二维码'),
+              onPressed: _submitting ? null : _scanQr,
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Row(
+            children: [
+              Expanded(child: Divider(color: AppTheme.border)),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 10),
+                child: Text('或手动输入', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              ),
+              Expanded(child: Divider(color: AppTheme.border)),
+            ],
+          ),
+          const SizedBox(height: 16),
           TextField(
             controller: _jsonController,
             maxLines: 4,
@@ -97,7 +173,7 @@ class _PairHostScreenState extends ConsumerState<PairHostScreen> {
             child: TextButton.icon(
               icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
               label: const Text('解析填充'),
-              onPressed: _applyJsonPayload,
+              onPressed: _submitting ? null : _applyJsonPayload,
             ),
           ),
           const SizedBox(height: 12),

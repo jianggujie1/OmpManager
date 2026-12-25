@@ -16,6 +16,8 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>omp_remote</string>
+	<key>NSCameraUsageDescription</key>
+	<string>需要相机权限来扫描宿主机 omp-bridge pair 生成的配对二维码。</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

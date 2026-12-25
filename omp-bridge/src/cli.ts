@@ -1,4 +1,5 @@
 import os from "node:os";
+import qrcode from "qrcode-terminal";
 import { AuthStore } from "./core/auth.ts";
 import { startBridgeServer } from "./index.ts";
 import { findOmpBinary, getBridgeStatePath, getSessionsDir, getStatsDbPath } from "./platform/paths.ts";
@@ -26,7 +27,12 @@ async function main() {
         hostname: os.hostname(),
         os: process.platform,
       };
-      console.log("One-time pairing payload (valid for 10 minutes):");
+      const compact = JSON.stringify(payload);
+      console.log("Scan this QR code with the omp_remote app (valid for 10 minutes):\n");
+      qrcode.generate(compact, { small: true }, (qr: string) => {
+        console.log(qr);
+      });
+      console.log("Or paste this payload manually:");
       console.log(JSON.stringify(payload, null, 2));
       break;
     }
@@ -88,7 +94,7 @@ async function main() {
 
 Commands:
   start                Start the HTTP + WebSocket bridge server (127.0.0.1:8787)
-  pair                 Issue a one-time pairing code and print QR JSON payload
+  pair                 Issue a one-time pairing code and print a scannable QR code + JSON payload
   status               Inspect host OS, omp binary, paths, and Tailscale status
   devices              List paired devices
   devices revoke <id>  Revoke a paired device token

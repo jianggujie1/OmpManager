@@ -1,6 +1,6 @@
 # omp-bridge (MVP)
 
-跨平台（Windows 11 / macOS / Linux）的 `oh-my-pi` (`omp`) 宿主机守护进程，基于零外部依赖的 **Bun** 实现，配合 **Tailscale Serve** 为 Flutter App 提供符合 `omp-remote-protocol.md` (v1) 的 REST + WebSocket 接口。
+跨平台（Windows 11 / macOS / Linux）的 `oh-my-pi` (`omp`) 宿主机守护进程，基于 **Bun** 实现（仅 `qrcode-terminal` 一个渲染依赖），配合 **Tailscale Serve** 为 Flutter App 提供符合 `omp-remote-protocol.md` (v1) 的 REST + WebSocket 接口。
 
 ## 快速开始
 
@@ -18,7 +18,7 @@ tailscale serve --bg --https=443 http://127.0.0.1:8787
 
 *(macOS 若未配置 `tailscale` PATH，可使用 `/Applications/Tailscale.app/Contents/MacOS/Tailscale`。)*
 
-### 3. 生成一次性配对码与二维码 JSON 载荷
+### 3. 生成一次性配对二维码
 
 另开一个终端执行：
 
@@ -26,7 +26,7 @@ tailscale serve --bg --https=443 http://127.0.0.1:8787
 bun run pair
 ```
 
-将输出的 JSON（`baseUrl` + `pairCode`）交给 Flutter App 调用 `POST /api/pair` 换取长期 `device_token`。
+终端会直接打印二维码（同时也输出 JSON 备用）。用 `omp_remote` App 首页的「扫描二维码」扫描即可完成配对，调用 `POST /api/pair` 换取长期 `device_token`。配对码 10 分钟有效、一次性使用。
 
 ### 4. 注册开机自启后台服务
 
