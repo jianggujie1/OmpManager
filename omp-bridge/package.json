@@ -1,0 +1,23 @@
+{
+  "name": "omp-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cross-platform (Windows 11 / macOS / Linux) Bun host bridge daemon for remote managing and reading oh-my-pi (omp) over Tailscale.",
+  "scripts": {
+    "dev": "bun --watch src/cli.ts start",
+    "start": "bun src/cli.ts start",
+    "pair": "bun src/cli.ts pair",
+    "status": "bun src/cli.ts status",
+    "service:install": "bun src/cli.ts service install",
+    "service:uninstall": "bun src/cli.ts service uninstall",
+    "build:win-x64": "bun build --compile --target=bun-windows-x64 src/cli.ts --outfile dist/omp-bridge-win-x64.exe",
+    "build:mac-arm64": "bun build --compile --target=bun-darwin-arm64 src/cli.ts --outfile dist/omp-bridge-darwin-arm64",
+    "build:mac-x64": "bun build --compile --target=bun-darwin-x64 src/cli.ts --outfile dist/omp-bridge-darwin-x64",
+    "build:linux-x64": "bun build --compile --target=bun-linux-x64 src/cli.ts --outfile dist/omp-bridge-linux-x64",
+    "build:linux-arm64": "bun build --compile --target=bun-linux-arm64 src/cli.ts --outfile dist/omp-bridge-linux-arm64"
+  },
+  "engines": {
+    "bun": ">=1.1.0"
+  }
+}
